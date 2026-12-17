@@ -1,0 +1,1048 @@
+'use strict';
+const E = Engine,
+  $ = (id) => document.getElementById(id);
+const esc = (value) =>
+  String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+const pct = (x) => (x == null ? '—' : (x * 100).toFixed(1) + '%');
+const exact = (x) => (x == null ? '—' : (x * 100).toFixed(2) + '%');
+const num = (x) => (x == null ? '—' : x.toFixed(2));
+const icon = (name, size = 17) => {
+  const icons = {
+    ball: 'M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 7l5 4-2 5H9l-2-5z M12 3v4M4 9l3 2m10 0 3-2M9 16l-2 3m8-3 2 3',
+    pair: 'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-3 3m3 5a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l3-3',
+    chart: 'M3 3v18h18M7 15l5-6 4 3 5-7',
+    disk: 'M4 6a8 3 0 0 0 16 0 8 3 0 0 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+    up: 'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',
+    down: 'M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5',
+    calendar: 'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4',
+    search: 'M17 10a7 7 0 1 0-14 0 7 7 0 1 0 14 0m-2 5 6 6',
+    right: 'M9 6l6 6-6 6',
+    info: 'M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0M12 11v5m0-9v.5',
+    x: 'M5 5l14 14M19 5 5 19',
+  };
+  return (
+    '<svg width="' +
+    size +
+    '" height="' +
+    size +
+    '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+    icons[name] +
+    '"/></svg>'
+  );
+};
+const teamStyles = {
+  布莱顿: ['BHA', '3077d9'],
+  曼联: ['MUN', 'd44242'],
+  伯恩利: ['BUR', '864057'],
+  狼队: ['WOL', 'bb7806'],
+  水晶宫: ['CRY', '3649a6'],
+  阿森纳: ['ARS', 'd53035'],
+  富勒姆: ['FUL', '626971'],
+  纽卡斯尔: ['NEW', '464c58'],
+  利物浦: ['LIV', 'c51d38'],
+  布伦特福德: ['BRE', 'bc403d'],
+  曼城: ['MCI', '4598cd'],
+  阿斯顿维拉: ['AVL', '992957'],
+  诺丁汉森林: ['NFO', 'd92a46'],
+  伯恩茅斯: ['BOU', '9c2b2a'],
+  桑德兰: ['SUN', 'dd4c51'],
+  切尔西: ['CHE', '204fa4'],
+  热刺: ['TOT', '455896'],
+  埃弗顿: ['EVE', '2459b0'],
+  西汉姆联: ['WHU', '863652'],
+  利兹联: ['LEE', 'b78c0e'],
+};
+function badge(name, big = false) {
+  const [letters, color] = Object.hasOwn(teamStyles, name)
+    ? teamStyles[name]
+    : [
+        Array.from(name).slice(0, 2).join(''),
+        ['4269ba', 'bd533e', '338871', '6145a9'][name.charCodeAt(0) % 4],
+      ];
+  return (
+    '<span class="badge" aria-hidden="true" style="--team:#' +
+    color +
+    '">' +
+    esc(big ? letters : letters[0]) +
+    '</span>'
+  );
+}
+const names = { epl: '英超 · 历史赛程', sample: '竞彩 · 模拟样例', custom: '我的 CSV' };
+const pages = ['赛事分析', '二场组合', '历史回测', '数据管理'];
+const hint = (txt, warn = false) =>
+  '<div class="hint ' +
+  (warn ? 'warn' : '') +
+  '">' +
+  icon('info', 16) +
+  '<span>' +
+  txt +
+  '</span></div>';
+const table = (headers, body) =>
+  '<div class="tablebox"><table><thead><tr>' +
+  headers.map((h) => '<th>' + h + '</th>').join('') +
+  '</tr></thead><tbody>' +
+  body +
+  '</tbody></table></div>';
+const select = (id, options, current, label, symbol = '') =>
+  '<label class="select">' +
+  (symbol ? icon(symbol) : '') +
+  '<select aria-label="' +
+  label +
+  '" id="' +
+  id +
+  '">' +
+  options
+    .map(
+      ([k, v]) =>
+        '<option value="' +
+        esc(k) +
+        '" ' +
+        (String(k) === String(current) ? 'selected' : '') +
+        '>' +
+        esc(v) +
+        '</option>',
+    )
+    .join('') +
+  '</select></label>';
+const ctrl = (id, fn) => {
+  if ($(id)) $(id).onchange = (e) => fn(e.target.value);
+};
+const click = (id, fn) => {
+  if ($(id)) $(id).onclick = fn;
+};
+const cards = (rows) =>
+  '<div class="kpis">' +
+  rows
+    .map(
+      ([title, value, subtitle]) =>
+        '<div class="card pad"><span class="sub">' +
+        title +
+        '</span><b>' +
+        value +
+        '</b><small>' +
+        subtitle +
+        '</small></div>',
+    )
+    .join('') +
+  '</div>';
+const btn = (id, txt, sym = 'down') =>
+  '<button id="' + id + '" class="btn">' + icon(sym) + txt + '</button>';
+const empty = (t) => '<div class="card empty">' + t + '</div>';
+let source = datasets.epl ? 'epl' : 'sample',
+  data,
+  date,
+  day,
+  selected,
+  section = 0,
+  line = 0,
+  reveal = false;
+let mode = 'all',
+  basis = 'auto',
+  sort = 'prob',
+  page = 0,
+  season = 'all',
+  testMode = 'normal',
+  query = '';
+const cache = {};
+function load(key) {
+  source = key;
+  data = cache[key] ??= E.run(datasets[key]);
+  chooseDay([...data.days.keys()].at(-1));
+  season = 'all';
+  mode = 'all';
+  basis = 'auto';
+  testMode = 'normal';
+  sort = 'prob';
+}
+function chooseDay(d) {
+  date = d;
+  day = data.days.get(d);
+  page = 0;
+  query = '';
+  choose(0);
+}
+function choose(i) {
+  selected = day[i];
+  line = selected.normal ? 0 : selected.line;
+  reveal = false;
+}
+function render() {
+  $('nav').innerHTML = pages
+    .map(
+      (x, i) =>
+        '<button data-nav="' +
+        i +
+        '" ' +
+        (section === i ? 'aria-current="page" class="active"' : '') +
+        '>' +
+        icon(['ball', 'pair', 'chart', 'disk'][i]) +
+        x +
+        '</button>',
+    )
+    .join('');
+  const info = [
+    source === 'epl'
+      ? '英超历史回放 · 英国当地时间 · 默认隐藏赛果'
+      : source === 'sample'
+        ? '虚构数据 · 按销售日分组 · 非实时赛程'
+        : '本机导入 · 按 CSV 日期与时间显示',
+    '仅组合同日不同场次 · 联合概率按独立假设计算',
+    '按日期滚动预测 · 仅对比双方都有赛前估计的已完赛样本',
+    '数据在本机浏览器中处理，不会上传到服务器',
+  ];
+  $('main').innerHTML =
+    '<div class="between title"><div><h1>' +
+    pages[section] +
+    '</h1><p class="sub">' +
+    info[section] +
+    '</p></div><div class="toolbar">' +
+    select(
+      'dataset',
+      Object.keys(names)
+        .filter((k) => datasets[k])
+        .map((k) => [k, names[k]]),
+      source,
+      '数据集',
+      'disk',
+    ) +
+    (section < 2
+      ? select(
+          'date',
+          [...data.days.keys()].reverse().map((d) => [d, d]),
+          date,
+          '比赛日期',
+          'calendar',
+        )
+      : '') +
+    '</div></div><div id="body"></div>';
+  ctrl('dataset', (key) => {
+    load(key);
+    render();
+  });
+  ctrl('date', (d) => {
+    chooseDay(d);
+    render();
+  });
+  [matches, combos, backtest, manage][section]();
+}
+$('nav').onclick = (e) => {
+  const target = e.target.closest('[data-nav]');
+  if (target) {
+    section = +target.dataset.nav;
+    page = 0;
+    render();
+  }
+};
+function matches() {
+  $('body').innerHTML =
+    '<div class="layout"><section class="card"><div class="listhead"><div class="between"><h2>当日赛程</h2><span class="tag">' +
+    day.length +
+    ' 场比赛</span></div><div class="search">' +
+    icon('search', 16) +
+    '<input type="search" id="search" placeholder="搜索球队或编号" aria-label="搜索球队或编号" value="' +
+    esc(query) +
+    '"></div></div><div id="list"></div></section><section id="detail" class="detail"></section></div>';
+  $('search').oninput = (e) => {
+    query = e.target.value;
+    list();
+  };
+  $('list').onclick = (e) => {
+    const target = e.target.closest('[data-index]');
+    if (target) {
+      choose(+target.dataset.index);
+      for (const b of $('list').querySelectorAll('button')) {
+        b.classList.toggle('chosen', b === target);
+        b.setAttribute('aria-pressed', b === target);
+      }
+      detail();
+    }
+  };
+  list();
+  detail();
+  $('list').querySelector('.chosen')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function list() {
+  $('list').innerHTML =
+    day
+      .map((r, i) => {
+        if (
+          ![r.home, r.away, r.code, r.league]
+            .join(' ')
+            .toLowerCase()
+            .includes(query.trim().toLowerCase())
+        )
+          return '';
+        return (
+          '<button class="match ' +
+          (r === selected ? 'chosen' : '') +
+          '" aria-pressed="' +
+          (r === selected) +
+          '" data-index="' +
+          i +
+          '"><span class="matchtime"><b>' +
+          r.time +
+          '</b>' +
+          esc(source === 'epl' ? r.league : r.code) +
+          '</span><span>' +
+          [r.home, r.away].map((t) => '<span class="club">' + badge(t) + esc(t) + '</span>').join('') +
+          '</span>' +
+          icon('right', 15) +
+          '</button>'
+        );
+      })
+      .join('') || '<div class="empty">没有匹配的比赛</div>';
+}
+const pitch =
+  '<svg class="pitch" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor"><path d="M400 0v220M0 37h110v146H0m0-108h39v70H0M800 37H690v146h110m0-108h-39v70h39M110 78q29 32 0 64M690 78q-29 32 0 64"/><circle cx="400" cy="110" r="62"/><circle cx="400" cy="110" r="3" fill="currentColor"/></svg>';
+function detail() {
+  const r = selected,
+    info = r.info;
+  const o = r.offers.find((x) => x.line === line) || E.offer(r, line, null);
+  const team = (name, where) =>
+    '<div class="team">' + badge(name, true) + esc(name) + '<small>' + where + '</small></div>';
+  const lines = r.line ? [0, r.line] : [0, -1, 1, -2, 2];
+  const hero =
+    '<div class="hero">' +
+    pitch +
+    '<div class="between"><span class="flag">' +
+    esc(r.league) +
+    '　' +
+    esc(r.code) +
+    '</span>' +
+    (r.done
+      ? '<button id="reveal">' + (reveal ? '隐藏赛果' : '查看赛果') + '</button>'
+      : '<span>无赛果</span>') +
+    '</div><div class="duel">' +
+    team(r.home, '主队') +
+    '<div><strong>' +
+    (reveal ? r.hg + ' : ' + r.ag : 'VS') +
+    '</strong><small>' +
+    r.time +
+    '</small></div>' +
+    team(r.away, '客队') +
+    '</div></div>';
+  const pick = select(
+    'line',
+    lines.map((n) => [n, n ? '让球 ' + E.signed(n) + (r.line ? '' : ' · 模拟') : '胜平负']),
+    line,
+    '选择玩法',
+  );
+  const series = o.model || o.base;
+  const legend =
+    '<div class="legend">' +
+    (o.model ? '<span class="dot">模型预测</span>' : '') +
+    (o.base ? '<span class="dot gray">市场概率</span>' : '') +
+    (line ? '<span>主队 ' + E.signed(line) + ' 球</span>' : '') +
+    '</div>';
+  const track = (p, gray) =>
+    '<div class="track ' + (gray ? 'gray' : '') + '"><i style="width:' + p * 100 + '%"></i></div>';
+  const bars = series
+    ? E.labels(line)
+        .map(
+          (name, i) =>
+            '<div class="barGroup"><b>' +
+            name +
+            '</b><div class="bars">' +
+            (o.model ? track(o.model[i], false) : '') +
+            (o.base ? track(o.base[i], true) : '') +
+            '</div><div class="nums"><strong>' +
+            pct(series[i]) +
+            '</strong>' +
+            (o.base && o.model ? pct(o.base[i]) : '') +
+            '</div><div class="price">赔率<b>' +
+            num(o.odds?.[i]) +
+            '</b></div></div>',
+        )
+        .join('')
+    : '';
+  let note;
+  if (!series) note = hint('该玩法没有可用赔率，历史场次也不足，暂无法估计概率。', true);
+  else if (!o.model)
+    note = hint(
+      '双方各需至少 5 场同联赛历史记录。当前仅展示赔率归一化后的市场概率，未生成模型预测。',
+      true,
+    );
+  else if (!o.base) note = hint('仅按比分分布模拟。没有该玩法的赔率，不纳入二场组合和回测。');
+  else {
+    const i = E.indexMax(series),
+      diff = (o.model[i] - o.base[i]) * 100;
+    note = hint(
+      '模型估计' +
+        E.labels(line)[i] +
+        '概率最高，为 <b>' +
+        pct(series[i]) +
+        '</b>，比市场概率' +
+        (diff > 0 ? '高' : '低') +
+        ' ' +
+        Math.abs(diff).toFixed(1) +
+        ' 个百分点。',
+    );
+  }
+  const compare =
+    '<div class="card pad"><div class="between"><h2>赛果概率</h2>' +
+    pick +
+    '</div>' +
+    legend +
+    bars +
+    note +
+    '</div>';
+  const stat = (a, title, b) =>
+    '<div class="stat"><b>' +
+    esc(a) +
+    '</b><span class="sub">' +
+    title +
+    '</span><b>' +
+    esc(b) +
+    '</b></div>';
+  const stats =
+    '<div class="card pad"><h2>赛前实力对比</h2>' +
+    stat(r.home, '球队', r.away) +
+    stat(info.games[0], '历史场次', info.games[1]) +
+    stat(
+      info.games[0] ? Math.round(info.elo[0]) : '—',
+      'Elo 评分',
+      info.games[1] ? Math.round(info.elo[1]) : '—',
+    ) +
+    stat(num(info.rates?.[0]), '预期进球', num(info.rates?.[1])) +
+    '<p class="sub mt">仅使用此前日期的同联赛赛果。预期进球由模型估算，未接入射门事件数据。</p></div>';
+  let heat =
+    '<div class="card pad"><div class="between"><h2>比分分布</h2><small>主队 ↓　客队 →</small></div>';
+  if (info.rates) {
+    const [h, a] = info.rates.map(E.poisson),
+      peak = Math.max(...h) * Math.max(...a);
+    let cells = '<b></b>' + [0, 1, 2, 3, 4, 5].map((i) => '<b>' + i + '</b>').join('');
+    for (let i = 0; i < 6; i++) {
+      cells += '<b>' + i + '</b>';
+      for (let j = 0; j < 6; j++) {
+        const p = h[i] * a[j],
+          alpha = 0.045 + (0.94 * p) / peak;
+        cells +=
+          '<span title="' +
+          i +
+          ' : ' +
+          j +
+          ' · ' +
+          exact(p) +
+          '" style="background:rgba(4,118,83,' +
+          alpha +
+          ');color:' +
+          (alpha > 0.65 ? 'white' : '#102b24') +
+          '">' +
+          (p * 100).toFixed(1) +
+          '</span>';
+      }
+    }
+    heat +=
+      '<div class="heat">' + cells + '</div><small>单位 % · 仅展示双方各进 0 至 5 球的情况</small>';
+  } else heat += '<div class="empty">历史样本不足，暂无比分分布</div>';
+  $('detail').innerHTML = hero + compare + '<div class="split">' + stats + heat + '</div></div>';
+  click('reveal', () => {
+    reveal = !reveal;
+    detail();
+  });
+  ctrl('line', (v) => {
+    line = Number(v);
+    detail();
+  });
+}
+function download(name, content, type = 'text/csv;charset=utf-8') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(
+    new Blob([type.startsWith('text/csv') ? '\uFEFF' : '', content], { type }),
+  );
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+function csv(values) {
+  return values
+    .map((row) => row.map((v) => '"' + String(v ?? '').replaceAll('"', '""') + '"').join(','))
+    .join('\r\n');
+}
+function pagination(n) {
+  const pages = Math.ceil(n / 20);
+  return pages <= 1
+    ? ''
+    : '<div class="page"><button id="prev" class="btn" ' +
+        (page ? '' : 'disabled') +
+        '>上一页</button>' +
+        (page + 1) +
+        ' / ' +
+        pages +
+        '<button id="next" class="btn" ' +
+        (page + 1 === pages ? 'disabled' : '') +
+        '>下一页</button></div>';
+}
+function pager(renderPage) {
+  for (const [id, dir] of [
+    ['prev', -1],
+    ['next', 1],
+  ])
+    click(id, () => {
+      page += dir;
+      renderPage();
+      $('body').scrollIntoView({ block: 'start' });
+    });
+}
+const lineTitle = (o) => (o.line ? '让球 ' + E.signed(o.line) : '胜平负');
+const pickName = (c) =>
+  c.r.home + ' vs ' + c.r.away + ' · ' + lineTitle(c.o) + ' / ' + E.labels(c.o.line)[c.i];
+function combos() {
+  const results = E.pairs(day, mode, basis, sort);
+  const src = (c) => (basis === 'base' || !c.o.model ? '市场' : '模型');
+  const leg = (c) =>
+    '<b>' +
+    esc(c.r.home) +
+    ' vs ' +
+    esc(c.r.away) +
+    '</b><small>' +
+    lineTitle(c.o) +
+    ' · ' +
+    E.labels(c.o.line)[c.i] +
+    '　' +
+    src(c) +
+    ' ' +
+    pct(c.v) +
+    '</small>';
+  const controls =
+    '<div class="controls">' +
+    select(
+      'mode',
+      [
+        ['all', '全部玩法'],
+        ['normal', '仅胜平负'],
+        ['hand', '仅让球'],
+      ],
+      mode,
+      '玩法',
+    ) +
+    select(
+      'basis',
+      [
+        ['auto', '优先模型，缺失用市场'],
+        ['model', '仅模型概率'],
+        ['base', '仅市场概率'],
+      ],
+      basis,
+      '概率来源',
+    ) +
+    select(
+      'sort',
+      [
+        ['prob', '联合概率 ↓'],
+        ['ev', '理论期望 ↓'],
+        ['odds', '组合赔率 ↓'],
+      ],
+      sort,
+      '排序',
+    ) +
+    (results.length ? btn('export', '导出组合') : '') +
+    '</div>';
+  const view = results
+    .slice(page * 20, page * 20 + 20)
+    .map(
+      (x, i) =>
+        '<tr><td>' +
+        (page * 20 + i + 1) +
+        '</td><td>' +
+        leg(x.left) +
+        '</td><td>' +
+        leg(x.right) +
+        '</td><td class="good">' +
+        exact(x.prob) +
+        '</td><td>' +
+        num(x.odds) +
+        '</td><td>' +
+        exact(1 / x.odds) +
+        '</td><td>' +
+        exact(x.ev) +
+        '</td></tr>',
+    )
+    .join('');
+  $('body').innerHTML =
+    controls +
+    hint(
+      '共 <b>' +
+        results.length.toLocaleString() +
+        ' 种</b> 组合。仅计入有完整赔率的玩法。同日赛事可能相关，概率相乘只是一种近似。理论期望 = 联合概率 × 组合赔率 − 1。',
+    ) +
+    '<div class="card mt pairs">' +
+    (view
+      ? table(['排名', '第一场', '第二场', '联合概率', '组合赔率', '平衡概率', '理论期望'], view)
+      : empty('没有满足条件的组合，请检查场次数量、赔率和所选概率来源。')) +
+    pagination(results.length) +
+    '</div>';
+  ctrl('mode', (v) => {
+    mode = v;
+    page = 0;
+    combos();
+  });
+  ctrl('basis', (v) => {
+    basis = v;
+    page = 0;
+    combos();
+  });
+  ctrl('sort', (v) => {
+    sort = v;
+    page = 0;
+    combos();
+  });
+  pager(combos);
+  click('export', () =>
+    download(
+      date + '-组合.csv',
+      csv([
+        [
+          '日期',
+          '第一场',
+          '来源一',
+          '概率一',
+          '第二场',
+          '来源二',
+          '概率二',
+          '联合概率',
+          '组合赔率',
+          '盈亏平衡概率',
+          '理论期望',
+        ],
+        ...results.map((x) => [
+          date,
+          pickName(x.left),
+          src(x.left),
+          x.left.v,
+          pickName(x.right),
+          src(x.right),
+          x.right.v,
+          x.prob,
+          x.odds,
+          1 / x.odds,
+          x.ev,
+        ]),
+      ]),
+    ),
+  );
+}
+function seasonOf(r) {
+  return source === 'epl' ? r.code.slice(0, 4) : r.date.slice(0, 4);
+}
+function backtest() {
+  const years = [...new Set(data.rows.map(seasonOf))].reverse();
+  const scope = data.rows.filter((r) => season === 'all' || seasonOf(r) === season);
+  const b = E.backtest(scope, testMode),
+    m = b.model.single,
+    t = b.base.single;
+  const controls =
+    '<div class="controls">' +
+    select(
+      'season',
+      [
+        ['all', '全部时段'],
+        ...years.map((y) => [
+          y,
+          source === 'epl' ? '20' + y.slice(0, 2) + ' / ' + y.slice(2) + ' 赛季' : y + ' 年',
+        ]),
+      ],
+      season,
+      '时间范围',
+      'calendar',
+    ) +
+    select(
+      'testMode',
+      [
+        ['normal', '胜平负'],
+        ['hand', '让球胜平负'],
+      ],
+      testMode,
+      '回测玩法',
+    ) +
+    (m ? btn('export', '导出单场明细') + (b.model.n ? btn('pairExport', '导出二场明细') : '') : '') +
+    '</div>';
+  $('body').innerHTML = controls;
+  ctrl('season', (v) => {
+    season = v;
+    page = 0;
+    backtest();
+  });
+  ctrl('testMode', (v) => {
+    testMode = v;
+    page = 0;
+    backtest();
+  });
+  if (!m) {
+    $('body').insertAdjacentHTML(
+      'beforeend',
+      empty(
+        '没有可比样本。需要已完赛、有对应三项赔率、主客队此前各有至少 5 场同联赛记录的比赛。' +
+          (source === 'epl'
+            ? '内置英超数据只包含普通胜平负赔率。'
+            : '可切换至英超历史赛程或导入完整历史 CSV。'),
+      ),
+    );
+    return;
+  }
+  const compare = [
+    ['Elo + 泊松', b.model],
+    ['市场基准', b.base],
+  ]
+    .map(
+      ([name, r]) =>
+        '<tr><td><b>' +
+        name +
+        '</b></td><td>' +
+        exact(r.single.accuracy) +
+        '</td><td>' +
+        r.single.loss.toFixed(4) +
+        '</td><td>' +
+        r.single.brier.toFixed(4) +
+        '</td><td>' +
+        exact(r.single.roi) +
+        '</td><td>' +
+        exact(r.accuracy) +
+        '</td><td>' +
+        exact(r.roi) +
+        '</td></tr>',
+    )
+    .join('');
+  const compareText = m.loss === t.loss ? '持平' : m.loss < t.loss ? '模型更低' : '市场基准更低';
+  const bins = m.bins
+    .map(
+      (x) =>
+        '<tr><td>' +
+        x.lower +
+        '–' +
+        (x.lower + 10) +
+        '%</td><td>' +
+        x.n +
+        '</td><td>' +
+        exact(x.prob / x.n) +
+        '</td><td>' +
+        exact(x.hits / x.n) +
+        '</td><td>' +
+        (((x.hits - x.prob) * 100) / x.n).toFixed(2) +
+        ' 个百分点</td></tr>',
+    )
+    .join('');
+  const recent = [...b.items]
+    .reverse()
+    .slice(page * 20, page * 20 + 20)
+    .map(
+      (x) =>
+        '<tr><td>' +
+        x.row.date +
+        '</td><td>' +
+        esc(x.row.home) +
+        ' ' +
+        x.row.hg +
+        ' : ' +
+        x.row.ag +
+        ' ' +
+        esc(x.row.away) +
+        '</td><td>' +
+        lineTitle(x) +
+        '</td><td>' +
+        x.model.map(pct).join(' / ') +
+        '</td><td>' +
+        x.base.map(pct).join(' / ') +
+        '</td><td>' +
+        E.labels(x.line)[x.actual] +
+        '</td></tr>',
+    )
+    .join('');
+  $('body').insertAdjacentHTML(
+    'beforeend',
+    cards([
+      ['可比场次', m.n.toLocaleString(), '范围内共 ' + scope.length + ' 场'],
+      ['模型命中率', exact(m.accuracy), '每场取概率最高的结果'],
+      ['市场命中率', exact(t.accuracy), '同样本 · 赔率归一化'],
+      ['二场组合样本', b.model.n + ' 天', '每天各取一组'],
+    ]) +
+      hint(
+        '本期对数损失（Log Loss）比较结果为<b>' +
+          compareText +
+          '</b>。' +
+          (source === 'epl'
+            ? '价格取自 Football-Data 英超平均赔率，无法验证中国体彩实际返奖。'
+            : '价格来自导入文件，请确认采集时间。') +
+          ' 所有收益率仅为历史模拟。',
+        m.loss > t.loss,
+      ) +
+      '<section class="card mt"><div class="pad"><h2>模型与市场对比</h2><p class="sub">对数损失和 Brier 分数越低越好。二场组合只评估至少两场、符合条件的比赛均已结束的日期。</p></div>' +
+      table(
+        ['方法', '单场命中率', 'Log Loss', 'Brier', '单场模拟 ROI', '二场命中率', '二场模拟 ROI'],
+        compare,
+      ) +
+      '<div class="pad sub">按每次 1 单位等额模拟，每日将各场最高概率选项从高到低排序，取前两场。用两项赔率的乘积计算返还，未计限额、税费及特殊结算。两个方法独立选取，可能选择不同的比赛。</div></section>' +
+      '<section class="card mt"><div class="pad"><h2>模型概率校准</h2><p class="sub">按模型每场最高概率分组。小样本的命中率波动很大。</p></div>' +
+      table(['预测区间', '场次', '平均预测', '实际命中', '实际 − 预测'], bins) +
+      '</section>' +
+      '<section class="card mt"><div class="pad"><h2>逐场复盘</h2></div>' +
+      table(
+        ['日期', '对阵与赛果', '玩法', '模型 · 胜 / 平 / 负', '市场 · 胜 / 平 / 负', '实际结果'],
+        recent,
+      ) +
+      pagination(m.n) +
+      '</section>',
+  );
+  click('export', () =>
+    download(
+      '单场回测.csv',
+      csv([
+        [
+          '日期',
+          '编号',
+          '主队',
+          '客队',
+          '比分',
+          '让球',
+          '模型胜',
+          '模型平',
+          '模型负',
+          '市场胜',
+          '市场平',
+          '市场负',
+          '胜赔',
+          '平赔',
+          '负赔',
+          '实际结果',
+        ],
+        ...b.items.map((x) => [
+          x.row.date,
+          x.row.code,
+          x.row.home,
+          x.row.away,
+          x.row.hg + ':' + x.row.ag,
+          x.line,
+          ...x.model,
+          ...x.base,
+          ...x.odds,
+          E.labels(x.line)[x.actual],
+        ]),
+      ]),
+    ),
+  );
+  click('pairExport', () =>
+    download(
+      '二场回测.csv',
+      csv([
+        ['日期', '方法', '第一场', '第二场', '联合概率', '组合赔率', '净变化'],
+        ...['model', 'base'].flatMap((k) =>
+          b[k].records.map((p) => [
+            p.left.r.date,
+            k,
+            pickName(p.left),
+            pickName(p.right),
+            p.prob,
+            p.odds,
+            p.hit ? p.odds - 1 : -1,
+          ]),
+        ),
+      ]),
+    ),
+  );
+  pager(backtest);
+}
+function manage() {
+  const rows = data.rows;
+  $('body').innerHTML =
+    cards([
+      ['当前数据', rows.length.toLocaleString() + ' 场', names[source]],
+      ['已完赛', rows.filter((r) => r.done).length, '已填写双方进球数'],
+      ['胜平负', rows.filter((r) => r.normal).length, '含完整三项赔率'],
+      ['让球胜平负', rows.filter((r) => r.hand).length, '含让球数和三项赔率'],
+    ]) +
+    '<div class="card pad"><div class="between"><h2>数据来源</h2>' +
+    btn('save', '导出当前 CSV') +
+    '</div><p class="sub mt">' +
+    rows[0].date +
+    ' 至 ' +
+    rows.at(-1).date +
+    '</p><p class="mt">' +
+    {
+      sample:
+        '4 场虚构比赛，展示部分玩法未开售时的计算方式。所有队名、时间和赔率均为示例。',
+      custom:
+        '由你导入的 CSV。请确保同一支球队名称一致，日期为同一时区，且赔率在赛前已公开。刷新后需要重新导入，建议保留文件。',
+      epl: '来自 <a href="https://www.football-data.co.uk/englandm.php" target="_blank" rel="noreferrer">Football-Data.co.uk</a> 英格兰顶级联赛 E0，2019/20 至 2025/26 共 7 个赛季。比赛时间为英国当地时间，比分取 FTHG / FTAG，赔率取 AvgH / AvgD / AvgA，无体彩让球数据。',
+    }[source] +
+    '</p><div class="mt">' +
+    hint(
+      '这是离线研究版，不自动更新赛程。切换数据集不会合并历史记录。要分析新赛程，请将同一联赛的历史比分与新比赛放入同一个 CSV 文件。',
+    ) +
+    '</div></div>' +
+    '<div class="card pad mt"><h2>方法与限制</h2><details open><summary>市场概率与模型概率如何得到？</summary><p>市场基准取三项赔率的倒数再归一化。模型先计算带主场优势的 Elo 评分，再结合按每场 0.95 衰减的近期进失球和联赛均值，估计两队进球率。以独立泊松分布生成 0–24 球的比分矩阵，按净胜球加主队让球数汇总。未使用任何赔率训练模型。</p></details>' +
+    '<details><summary>回测如何避免使用未来赛果？</summary><p>先预测同一天的所有比赛，之后才更新双方实力和联赛均值。选择某个赛季只改变评估窗口，沿用之前的历史。每队至少 5 场才生成模型概率。首次预测的参数为预设值，未单独做概率再校准。无赔率场次仅更新历史，不参与对照。</p></details>' +
+    '<details><summary>还存在哪些局限？</summary><p>对赔率没有精确采集时间，无法重建特定开售时点。未纳入首发、伤停、新闻和跨联赛实力。单场理论期望与组合理论期望都依赖概率估计。历史模拟不能保证未来收益。</p></details></div>';
+  click('save', () => download(source + '.csv', datasets[source]));
+}
+function formMarkup() {
+  const captions = [
+    '比赛日期',
+    '时间',
+    '联赛',
+    '编号',
+    '主队',
+    '客队',
+    '主胜',
+    '平局',
+    '客胜',
+    '主队让球',
+    '让胜',
+    '让平',
+    '让负',
+    '主队进球',
+    '客队进球',
+  ];
+  const hints = [
+    '',
+    '',
+    '英超',
+    'DEMO001',
+    '球队名称',
+    '球队名称',
+    '2.10',
+    '3.30',
+    '3.00',
+    '-1',
+    '4.20',
+    '3.60',
+    '1.62',
+    '赛后填',
+    '赛后填',
+  ];
+  const fields = E.fields.map(
+    (k, i) =>
+      '<label>' +
+      captions[i] +
+      '<input name="' +
+      k +
+      '" type="' +
+      (i === 0 ? 'date' : i === 1 ? 'time' : 'text') +
+      '" ' +
+      (i < 6 ? 'required' : '') +
+      ' ' +
+      (i >= 6 && i !== 9 ? 'inputmode="decimal"' : '') +
+      ' placeholder="' +
+      hints[i] +
+      '"></label>',
+  );
+  return (
+    '<details id="entry"><summary>逐场录入</summary><form id="game"><div class="formgrid">' +
+    fields.slice(0, 6).join('') +
+    '</div>' +
+    '<div class="formgrid triple">' +
+    fields.slice(6, 9).join('') +
+    '</div><div class="formgrid">' +
+    fields.slice(9).join('') +
+    '</div>' +
+    '<div class="between mt"><span id="entryStatus" role="status" class="sub">空白玩法请整组留空</span><button type="submit" class="btn">添加到下方表格</button></div></form></details>'
+  );
+}
+function setupEntry() {
+  const form = $('game'),
+    fields = form.elements;
+  fields.namedItem('date').value = date;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const row = E.fields.map((k) => fields.namedItem(k).value.trim());
+    const newText = $('csv').value.trim() + '\n' + csv([row]);
+    try {
+      const count = E.parse(newText).length;
+      $('csv').value = newText;
+      $('csv').scrollTop = $('csv').scrollHeight;
+      $('entryStatus').textContent = '已添加，共 ' + count + ' 场';
+      $('error').textContent = '';
+      E.fields.slice(3).forEach((k) => (fields.namedItem(k).value = ''));
+    } catch (err) {
+      $('entryStatus').textContent = err.message;
+    }
+  };
+}
+
+let imageURL;
+function importDialog() {
+  const dialog = $('dialog');
+  dialog.innerHTML =
+    '<div class="between"><h2>导入本地数据</h2><button aria-label="关闭" id="close">' +
+    icon('x', 22) +
+    '</button></div>' +
+    '<p class="sub mt">可逐场录入或上传 UTF-8 CSV。可打开截图对照录入，图片仅在本机显示，需手工核对和填写数字。</p>' +
+    '<div class="row mt"><label class="btn" for="file">' +
+    icon('up') +
+    '选择 CSV</label><input type="file" id="file" accept=".csv,text/csv"><label for="image" class="btn">' +
+    icon('ball') +
+    '对照截图</label><input type="file" id="image" accept="image/jpeg,image/png,image/webp">' +
+    btn('template', '下载模板') +
+    '</div>' +
+    '<img id="reference" alt="本地对照截图" hidden>' +
+    formMarkup() +
+    '<div class="between mt"><strong>CSV 数据</strong><button class="btn" id="append">载入当前数据集</button></div><textarea class="mt" id="csv" wrap="off" aria-label="CSV 数据" spellcheck="false"></textarea>' +
+    '<p class="sub">前六列为日期、时间、联赛、编号、主队、客队。h / d / a 为普通胜平负赔率，line 为主队让球数，rh / rd / ra 为让球赔率，hg / ag 为主客进球。未开售的玩法整组三列留空，未完赛的比分留空。</p><div id="error" role="alert"></div>' +
+    '<div class="between"><small>仅在本次页面会话中保留</small><button class="primary" id="apply">校验并分析</button></div>';
+  $('csv').value = datasets.custom || E.fields.join(',') + '\n';
+  setupEntry();
+  click('append', () => {
+    if ($('csv').value.trim() !== E.fields.join(',') && !confirm('用当前数据集替换编辑区内容？')) return;
+    $('csv').value = datasets[source];
+    $('csv').scrollTop = $('csv').scrollHeight;
+  });
+  click('template', () => download('竞彩模板.csv', datasets.sample));
+  click('close', () => dialog.close());
+  $('file').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 5e6) {
+      $('error').textContent = '文件大小应小于 5 MB';
+      return;
+    }
+    try {
+      $('csv').value = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      $('error').textContent = '';
+    } catch {
+      $('error').textContent = '文件读取失败，请另存为 UTF-8 编码的 CSV。';
+    }
+  };
+  $('image').onchange = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (imageURL) URL.revokeObjectURL(imageURL);
+    imageURL = URL.createObjectURL(file);
+    $('reference').src = imageURL;
+    $('reference').hidden = false;
+  };
+  dialog.onclose = () => {
+    if (imageURL) URL.revokeObjectURL(imageURL);
+    imageURL = null;
+    dialog.innerHTML = '';
+  };
+  click('apply', () => {
+    if (E.fields.slice(3).some((k) => $('game').elements.namedItem(k).value.trim())) {
+      $('error').textContent = '仍有未添加的比赛，请先点击「添加到下方表格」。';
+      return;
+    }
+    const text = $('csv').value;
+    try {
+      cache.custom = E.run(text);
+    } catch (e) {
+      $('error').textContent = e.message;
+      return;
+    }
+    datasets.custom = text;
+    load('custom');
+    section = 0;
+    dialog.close();
+    render();
+    $('toast').textContent = '已导入 ' + data.rows.length + ' 场比赛';
+    $('toast').hidden = false;
+    setTimeout(() => ($('toast').hidden = true), 2600);
+  });
+  dialog.showModal();
+}
+$('import').innerHTML = icon('up') + '导入数据';
+click('import', importDialog);
+load(source);
+render();

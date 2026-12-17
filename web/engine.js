@@ -1,0 +1,278 @@
+'use strict';
+const Engine = (() => {
+  const fields = 'date,time,league,code,home,away,h,d,a,line,rh,rd,ra,hg,ag'.split(',');
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  const normalize = (xs) => xs.map((x) => x / sum(xs));
+  const market = (odds) => normalize(odds.map((x) => 1 / x));
+  const indexMax = (p) => p.indexOf(Math.max(...p));
+  const result = (diff) => (diff > 0 ? 0 : diff === 0 ? 1 : 2);
+  const labels = (line) => (line ? ['让胜', '让平', '让负'] : ['主胜', '平局', '客胜']);
+  const signed = (n) => (n > 0 ? '+' + n : String(n));
+
+  // CSV dialect: UTF-8, single-line fields with optional double quotes.
+  function readLine(s) {
+    const values = [];
+    let word = '',
+      quoted = false;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '"') {
+        if (quoted && s[i + 1] === '"') {
+          word += '"';
+          i++;
+        } else quoted = !quoted;
+      } else if (!quoted && s[i] === ',') {
+        values.push(word.trim());
+        word = '';
+      } else word += s[i];
+    }
+    if (quoted) throw Error('引号未闭合');
+    return [...values, word.trim()];
+  }
+  function parse(text) {
+    const lines = text.trim().split(/\r?\n/);
+    if (readLine(lines[0]).join(',') !== fields.join(',')) throw Error('表头不符，请按模板填写 15 列');
+    const seen = new Set(),
+      ids = new Set(),
+      rows = [],
+      counts = new Map();
+    for (let i = 1; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      try {
+        const cells = readLine(lines[i]);
+        if (cells.length !== fields.length) throw Error('应为 15 列，空字段也请保留逗号');
+        const r = Object.fromEntries(fields.map((k, j) => [k, cells[j]]));
+        if (
+          !/^\d{4}-\d\d-\d\d$/.test(r.date) ||
+          !Number.isFinite(Date.parse(r.date)) ||
+          new Date(r.date).toISOString().slice(0, 10) !== r.date
+        )
+          throw Error('日期无效');
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(r.time)) throw Error('时间应为 HH:mm');
+        if (cells.slice(2, 6).some((v) => !v || v.length > 50 || /^[=+@-]/.test(v)) || r.home === r.away)
+          throw Error('请检查联赛、编号及主客队名');
+        const key = JSON.stringify([r.date, r.home, r.away]),
+          id = r.date + '|' + r.code;
+        if (seen.has(key) || ids.has(id)) throw Error('同日比赛或编号重复');
+        seen.add(key);
+        ids.add(id);
+        const odds = (values) => {
+          if (values.every((v) => !v)) return null;
+          if (!values.every((v) => /^\d+(\.\d+)?$/.test(v) && +v > 1 && +v <= 1000))
+            throw Error('每个玩法需填齐三个大于 1 的有效赔率，或全部留空');
+          return values.map(Number);
+        };
+        r.normal = odds(cells.slice(6, 9));
+        r.hand = odds(cells.slice(10, 13));
+        if (r.line && !/^[+-]?[1-9]$/.test(r.line)) throw Error('主队让球须为非零整数，范围 -9 到 +9');
+        r.line = Number(r.line);
+        if (r.hand && !r.line) throw Error('缺少主队让球数');
+        r.done = !!(r.hg || r.ag);
+        if (r.done && ![r.hg, r.ag].every((v) => /^\d{1,2}$/.test(v)))
+          throw Error('比分应为两个非负整数或全部留空');
+        if (!r.done && !r.hand && !r.normal) throw Error('没有可分析的赔率或赛果');
+        counts.set(r.date, (counts.get(r.date) || 0) + 1);
+        if (counts.get(r.date) > 100 || rows.length >= 20000)
+          throw Error('每日至多 100 场，每次至多 20000 场');
+        rows.push(r);
+      } catch (e) {
+        throw Error('第 ' + (i + 1) + ' 行 · ' + e.message);
+      }
+    }
+    if (!rows.length) throw Error('请至少填写一场比赛');
+    return rows.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  }
+
+  function poisson(rate) {
+    const ps = [Math.exp(-rate)];
+    for (let i = 1; i <= 24; i++) ps.push((ps[i - 1] * rate) / i);
+    return normalize(ps);
+  }
+  function distribution(rates, line) {
+    const [a, b] = rates.map(poisson),
+      p = [0, 0, 0];
+    for (let i = 0; i < a.length; i++)
+      for (let j = 0; j < b.length; j++) p[result(i - j + line)] += a[i] * b[j];
+    return p;
+  }
+  function predict(h, a, homeAvg, awayAvg) {
+    const info = { elo: [h.elo, a.elo], games: [h.n, a.n] };
+    if (Math.min(h.n, a.n) < 5) return info;
+    // Shrink recent goals towards the league prior before adding a separate Elo estimate.
+    const avg = (homeAvg + awayAvg) / 2;
+    const ratio = (team, field) => (team[field] + 8 * avg) / ((team.weight + 8) * avg);
+    const gap = (h.elo - a.elo) / 800;
+    const limit = (x) => Math.max(0.15, Math.min(5, x));
+    const rates = [homeAvg, awayAvg].map((base, i) => {
+      const [attack, defense] = i ? [a, h] : [h, a];
+      const form = ratio(attack, 'scored') * ratio(defense, 'allowed');
+      const strength = Math.exp(i ? -gap : gap);
+      return limit(base * Math.pow(form, 0.6) * Math.pow(strength, 0.4));
+    });
+    return { ...info, rates };
+  }
+  function update(t, gf, ga, change) {
+    t.elo += change;
+    t.n++;
+    t.weight = t.weight * 0.95 + 1;
+    t.scored = t.scored * 0.95 + gf;
+    t.allowed = t.allowed * 0.95 + ga;
+  }
+  function offer(row, line, odds) {
+    const model = row.info.rates ? distribution(row.info.rates, line) : null;
+    const base = odds ? market(odds) : null;
+    return { line, odds, model, base, actual: row.done ? result(row.hg - row.ag + line) : null };
+  }
+  function run(csv) {
+    const days = new Map(),
+      leagues = new Map(),
+      rows = parse(csv);
+    for (const r of rows) {
+      if (!days.has(r.date)) days.set(r.date, []);
+      days.get(r.date).push(r);
+    }
+    for (const batch of days.values()) {
+      // Do not update any team until the entire day has been forecast.
+      for (const r of batch) {
+        if (!leagues.has(r.league)) leagues.set(r.league, { teams: new Map(), n: 50, h: 75, a: 60 });
+        const l = leagues.get(r.league);
+        const team = (name) => {
+          if (!l.teams.has(name))
+            l.teams.set(name, { n: 0, elo: 1500, weight: 0, scored: 0, allowed: 0 });
+          return l.teams.get(name);
+        };
+        r.info = predict(team(r.home), team(r.away), l.h / l.n, l.a / l.n);
+        r.offers = [offer(r, 0, r.normal)];
+        if (r.line) r.offers.push(offer(r, r.line, r.hand));
+      }
+      for (const r of batch.filter((r) => r.done)) {
+        const l = leagues.get(r.league),
+          h = l.teams.get(r.home),
+          a = l.teams.get(r.away);
+        const expected = 1 / (1 + 10 ** ((a.elo - h.elo - 60) / 400));
+        const change = 20 * ((Math.sign(r.hg - r.ag) + 1) / 2 - expected);
+        update(h, +r.hg, +r.ag, change);
+        update(a, +r.ag, +r.hg, -change);
+        l.n++;
+        l.h += Number(r.hg);
+        l.a += Number(r.ag);
+      }
+    }
+    return { days, rows };
+  }
+
+  function choices(r, mode, source) {
+    return r.offers
+      .filter((o) => o.odds && (mode === 'all' || (mode === 'hand') === !!o.line))
+      .flatMap((o) => {
+        const p = source === 'auto' ? o.model || o.base : o[source];
+        return p
+          ? p.map((v, i) => ({
+              r,
+              o,
+              i,
+              v,
+              price: o.odds[i],
+              hit: o.actual === null ? null : o.actual === i,
+            }))
+          : [];
+      });
+  }
+  function pair(left, right) {
+    const prob = left.v * right.v,
+      odds = left.price * right.price;
+    return {
+      left,
+      right,
+      prob,
+      odds,
+      ev: prob * odds - 1,
+      hit: left.hit === null || right.hit === null ? null : left.hit && right.hit,
+    };
+  }
+  function pairs(rows, mode = 'all', source = 'auto', sort = 'prob') {
+    const options = rows.map((r) => choices(r, mode, source)),
+      out = [];
+    for (let i = 0; i < rows.length; i++)
+      for (let j = i + 1; j < rows.length; j++) {
+        if (rows[i].date !== rows[j].date) continue;
+        for (const a of options[i]) for (const b of options[j]) out.push(pair(a, b));
+      }
+    return out.sort((a, b) => b[sort] - a[sort]);
+  }
+  function metrics(items, key) {
+    if (!items.length) return null;
+    const bins = Array.from({ length: 10 }, (_, i) => ({ lower: i * 10, n: 0, hits: 0, prob: 0 }));
+    let loss = 0,
+      brier = 0,
+      hits = 0,
+      net = 0;
+    for (const item of items) {
+      const p = item[key],
+        i = indexMax(p),
+        hit = Number(i === item.actual);
+      hits += hit;
+      net += hit * item.odds[i] - 1;
+      loss -= Math.log(Math.max(1e-15, p[item.actual]));
+      brier += sum(p.map((v, j) => (v - Number(j === item.actual)) ** 2));
+      const b = bins[Math.min(9, Math.floor(p[i] * 10))];
+      b.n++;
+      b.hits += hit;
+      b.prob += p[i];
+    }
+    const n = items.length;
+    return {
+      n,
+      accuracy: hits / n,
+      loss: loss / n,
+      brier: brier / n,
+      roi: net / n,
+      bins: bins.filter((b) => b.n),
+    };
+  }
+  function backtest(rows, mode = 'normal') {
+    const items = [],
+      byDay = new Map();
+    for (const r of rows) {
+      const o = r.offers.find((o) => !!o.line === (mode === 'hand'));
+      if (!o?.odds || !o.model) continue;
+      if (!byDay.has(r.date)) byDay.set(r.date, []);
+      byDay.get(r.date).push(r);
+      if (r.done) items.push({ ...o, row: r });
+    }
+    const summarize = (key) => {
+      const records = [];
+      for (const batch of byDay.values()) {
+        if (batch.length < 2 || batch.some((r) => !r.done)) continue;
+        const tops = batch
+          .map((r) => choices(r, mode, key).sort((a, b) => b.v - a.v)[0])
+          .sort((a, b) => b.v - a.v);
+        records.push(pair(tops[0], tops[1]));
+      }
+      const n = records.length;
+      return {
+        single: metrics(items, key),
+        records,
+        n,
+        accuracy: n ? sum(records.map((r) => +r.hit)) / n : null,
+        roi: n ? sum(records.map((r) => (r.hit ? r.odds - 1 : -1))) / n : null,
+      };
+    };
+    return { items, model: summarize('model'), base: summarize('base') };
+  }
+  return {
+    fields,
+    parse,
+    run,
+    market,
+    poisson,
+    distribution,
+    offer,
+    pairs,
+    backtest,
+    labels,
+    indexMax,
+    signed,
+    result,
+  };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;
