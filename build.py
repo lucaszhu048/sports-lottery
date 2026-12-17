@@ -1,6 +1,7 @@
 """Build the private, standalone research notebook with Python 3.10+."""
 
 import argparse
+import artwork
 import csv
 import hashlib
 import io
@@ -105,6 +106,7 @@ def render(contents, target, feed):
     html = (web / "index.html").read_text()
     for name in ("theme.css", "engine.js", "feed.js", "app.js"):
         html = html.replace("<!-- " + name + " -->", (web / name).read_text())
+    html = artwork.embed(html)
     html = html.replace(
         "/* datasets */", json.dumps(contents, ensure_ascii=False).replace("<", r"\u003c")
     )

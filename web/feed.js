@@ -29,126 +29,87 @@ function timeStamp(s) {
   return esc(s.slice(5, 16).replace('T', ' '));
 }
 
-function liveHeader() {
-  const isOld = Date.now() - Date.parse(feed.updated) > 90 * 60000;
-  const missing = feed.warnings.length ? ' · ' + feed.warnings.map(esc).join('，') : '';
-  const label = isOld ? '快照已过期' : '最近同步';
-  return (
-    '<div class="feedbar ' +
-    (isOld ? 'old' : '') +
-    '"><div><b>' +
-    label +
-    ' ' +
-    timeStamp(feed.updated) +
-    '</b>　500 彩票网 / ESPN · 北京时间' +
-    missing +
-    '</div>' +
-    '<div class="row">' +
-    (section === 0 ? '<button id="daily">导出当日分析</button>' : '') +
-    (location.protocol.startsWith('http')
-      ? '<button id="refreshFeed">重新载入</button>'
-      : '<b>离线快照</b>') +
-    '</div></div>' +
-    (feed.brief
-      ? '<details class="card pad"><summary>GPT 赛前简报 · 需核实原文</summary><div style="white-space:pre-wrap">' +
-        esc(feed.brief) +
-        '</div></details>'
-      : '')
-  );
+function isStale() {
+  return Date.now() - Date.parse(feed.updated) > 90 * 60000;
 }
-
+function liveHeader() {
+  const old = isStale();
+  const stamp = timeStamp(feed.updated);
+  return `<div class="sync ${old ? 'old' : ''}" title="最近同步 ${stamp} · 北京时间"><span>${old ? '快照过期' : stamp.slice(-5) + ' 更新'}</span>${location.protocol.startsWith('http') ? `<button class="square" id="refreshFeed" aria-label="重新载入最新快照">${icon('refresh', 16)}</button>` : ' 离线'}</div>`;
+}
 function formatPrices(prices) {
   return prices ? prices.map(num).join(' / ') : '暂无';
 }
-
-function contextPanel(r) {
-  const m = r.live,
-    extra = m.extra,
-    ref = extra?.reference;
-  let content =
-    '<section class="card pad"><div class="between"><h2>赛前资料</h2><small>按开球时间排序</small></div>';
-  if (extra) {
-    content += '<div class="formline sub">同赛事近五场 · 从左到右由早到晚</div>';
-    for (let i = 0; i < 2; i++) {
-      content += '<div class="formline"><b>' + esc([r.home, r.away][i]) + '</b><div class="results">';
-      for (const [d, team, a, b] of extra.form[i]) {
-        const val = a > b ? '胜' : a === b ? '平' : '负';
-        content +=
-          '<span class="result result' +
-          val +
-          '" title="' +
-          esc(d + ' 对 ' + team + ' ' + a + ':' + b) +
-          '">' +
-          val +
-          '</span>';
-      }
-      content += (extra.form[i].length ? '' : '暂无记录') + '</div></div>';
-    }
-    content += '<p class="sub mt">ESPN · ' + extra.names.map(esc).join(' / ') + '</p>';
-  } else content += '<p class="sub mt">未取得可核实的同赛事战绩。</p>';
-  if (ref) {
-    const p = E.market(ref.latest);
-    content +=
-      '<div class="divider"></div><h3>国际胜平负对照</h3><p class="sub">' +
-      esc(ref.provider) +
-      ' · 主胜 / 平局 / 客胜</p>' +
-      '<div class="formline"><span>初始赔率</span><b>' +
-      formatPrices(ref.opening) +
-      '</b></div>' +
-      '<div class="formline"><span>采集时赔率</span><b>' +
-      formatPrices(ref.latest) +
-      '</b></div>' +
-      '<div class="formline"><span>归一化概率</span><b>' +
-      p.map(pct).join(' / ') +
-      '</b></div>';
-  } else content += '<p class="sub mt">无完整国际三项报价，不作对照。</p>';
-  content += '<div class="divider"></div><h3>球队新闻</h3>';
-  content += extra?.news?.length
-    ? extra.news
-        .map(
-          (n) =>
-            '<p class="mt"><small>' +
-            timeStamp(n.at) +
-            '</small><br><a target="_blank" rel="noreferrer" href="' +
-            esc(n.url) +
-            '">' +
-            esc(n.title) +
-            '</a></p>',
-        )
-        .join('')
-    : '<p class="sub">暂无匹配的近 14 天报道</p>';
-  content += '<p class="sub mt">未核实首发和伤停，新闻不参与概率计算。</p></section>';
-  let price =
-    '<section class="card pad"><div class="between"><h2>竞彩赔率记录</h2><small>主胜 / 平 / 客胜</small></div>';
-  if (!m.quoteAt) price += '<p class="sub mt">本场仅有赛后补录，无赛前快照，不纳入预测评估。</p>';
-  else {
-    price += '<p class="sub mt">最后赛前采集 ' + timeStamp(m.quoteAt) + ' · 仅列出首次及变价记录</p>';
-    price +=
-      '<div class="changes">' +
-      [...m.changes]
-        .reverse()
-        .map(
-          ([at, n, l, h]) =>
-            '<div class="change"><b>' +
-            timeStamp(at) +
-            '</b><div class="formline"><span>胜平负</span><b>' +
-            formatPrices(n) +
-            '</b></div>' +
-            (h
-              ? '<div class="formline"><span>让球 ' +
-                E.signed(l) +
-                '</span><b>' +
-                formatPrices(h) +
-                '</b></div>'
-              : '') +
-            '</div>',
-        )
-        .join('') +
-      '</div>';
-  }
-  return '<div class="split">' + content + price + '</section></div>';
+function results(games) {
+  return (
+    '<span class="results">' +
+    games
+      .map(([d, t, a, b]) => {
+        const v = a > b ? '胜' : a === b ? '平' : '负';
+        return `<span class="result result${v}" title="${esc(d + ' 对 ' + t + ' ' + a + ':' + b)}">${v}</span>`;
+      })
+      .join('') +
+    '</span>'
+  );
 }
-
+function contextPanel(r, panel) {
+  const m = r.live,
+    extra = m?.extra,
+    ref = extra?.reference;
+  if (panel === 'form') {
+    const history = extra
+      ? extra.form
+          .map((games, i) => {
+            const name = [r.home, r.away][i];
+            return `<section class="card pad"><h2 class="club">${badge(name)}${esc(name)}</h2><p class="sub">同赛事近五场 · ${esc(extra.names[i])}</p>
+       ${
+         [...games]
+           .reverse()
+           .map(
+             ([d, t, a, b]) =>
+               `<div class="game"><small>${esc(d)}</small><span>${esc(t)}</span><b>${a} : ${b}</b>${results([[d, t, a, b]])}</div>`,
+           )
+           .join('') || empty('暂无记录')
+       }</section>`;
+          })
+          .join('')
+      : '';
+    return (history ? '<div class="split">' + history + '</div>' : '') + strength(r);
+  }
+  if (panel === 'news') {
+    const news = extra?.news
+      ?.map(
+        (n) =>
+          `<a class="story" href="${esc(n.url)}" target="_blank" rel="noreferrer"><small>${timeStamp(n.at)}</small>${esc(n.title)}${icon('right')}</a>`,
+      )
+      .join('');
+    return (
+      `<div class="card pad"><h2>球队新闻</h2><p class="sub">ESPN · 未核实首发和伤停，新闻不参与概率计算。</p>
+      ${news || empty('近 14 天暂无匹配的球队报道')}</div>` +
+      (feed.brief
+        ? `<details class="card pad"><summary>GPT 赛前简报 · 需核实原文</summary><div style="white-space:pre-wrap">${esc(feed.brief)}</div></details>`
+        : '')
+    );
+  }
+  const changes = [...m.changes]
+    .reverse()
+    .map(
+      ([at, n, l, h]) => `<div class="change"><b>${timeStamp(at)}</b>
+    <div class="formline"><span>胜平负</span><b>${formatPrices(n)}</b></div>
+    ${h ? `<div class="formline"><span>让球 ${E.signed(l)}</span><b>${formatPrices(h)}</b></div>` : ''}</div>`,
+    )
+    .join('');
+  return `<div class="split"><section class="card pad"><h2>竞彩赔率记录</h2><p class="sub">主胜 / 平 / 客胜 · 首次及变价记录</p>
+ ${m.quoteAt ? `<p class="sub">最后采集 ${timeStamp(m.quoteAt)}</p>${changes}` : empty('仅有赛后补录，无赛前快照')}</section>
+ <section class="card pad"><h2>国际胜平负对照</h2>${
+   ref
+     ? `<p class="sub">${esc(ref.provider)} · 主胜 / 平 / 客胜</p>
+ <div class="formline"><span>初始赔率</span><b>${formatPrices(ref.opening)}</b></div>
+ <div class="formline"><span>采集赔率</span><b>${formatPrices(ref.latest)}</b></div>
+ <div class="formline"><span>归一化概率</span><b>${E.market(ref.latest).map(pct).join(' / ')}</b></div>`
+     : empty('无完整国际三项报价')
+ }</section></div>`;
+}
 function reviewPanel(scope) {
   const finished = scope.filter((r) => r.done).reverse();
   const assessed = finished.filter((r) => r.live.quoteAt && r.info.rates);

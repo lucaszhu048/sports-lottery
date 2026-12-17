@@ -2,23 +2,25 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
-<title>球场实验室 · 竞彩足球研究</title>
-<style><!-- theme.css --></style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<title>球场实验室 · 足球赛事预测</title>
+<style>/* artwork */
+<!-- theme.css --></style>
 </head>
 <body>
 <header><div class="wrap top">
-<div class="brand"><svg width="37" height="37" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#103a32"/><g transform="skewX(-16)" fill="#c0f56f"><rect x="13" y="19" width="5" height="9" rx="1"/><rect x="21" y="13" width="5" height="15" rx="1"/><rect x="29" y="8" width="5" height="20" rx="1"/></g></svg>球场实验室<small>v0.2</small></div>
-<nav id="nav"></nav>
-<button id="import" class="primary"></button>
+<div class="brand"><svg width="43" height="38" viewBox="0 0 48 40" aria-hidden="true" fill="currentColor"><path d="M1 18 18 15l-1 5H1zm5-7 16-3-4 5H5zM4 25l13-3 1 5H4z"/><g transform="rotate(16 29 20)"><circle cx="29" cy="20" r="17" fill="white" stroke="currentColor" stroke-width="3.5"/><path d="M29 12l8 6-3 9H24l-3-9zM21 5l8 4 8-4-8-3zM12 15l6 4-1 8-5-3zm34 0-6 4 1 8 5-3zM23 36l-2-5 7 3 9-4-2 6z"/><path d="M29 7v7m-13 4 7 2m19-2-7 2m-13 13 4-8m10 7-4-7" fill="none" stroke="currentColor" stroke-width="2"/></g></svg>球场实验室</div>
+<nav id="nav" aria-label="主导航"></nav>
+<div id="tools"></div>
+<button id="import" class="btn" aria-label="导入数据"></button>
 </div></header>
 <main class="wrap" id="main"></main>
 <footer class="wrap"><span>球场实验室 · 足球概率研究</span><span>仅供统计研究，历史表现不代表未来结果</span></footer>
-<dialog id="dialog"></dialog>
+<dialog id="dialog" aria-label="导入本地数据"></dialog>
 <div id="toast" role="status" hidden></div>
 <script><!-- engine.js --></script>
-<script>const datasets = /* datasets */; const feed = /* feed */;</script>
+<script>const crests = /* crests */ {}; const datasets = /* datasets */; const feed = /* feed */;</script>
 <script><!-- feed.js --></script>
 <script><!-- app.js --></script>
 </body>

@@ -14,7 +14,29 @@ def exercise(browser, width):
     c = p.locator
     assert c("#dataset").input_value() == "jc"
     assert c(".match").count() > 0
+    if c("#showList").is_visible():
+        c("#showList").click()
+    c(".star").first.click()
+    c("#bookmarks").click()
+    assert c(".match").count() == 1
+    p.reload()
+    assert c('.star[aria-pressed="true"]').count() == 1
+    if c("#showList").is_visible():
+        c("#showList").click()
+    c(".star").first.click()
+    c(".match").first.click()
+    c('[data-panel="odds"]').click()
     assert "竞彩赔率记录" in c("#detail").inner_text()
+    c('[data-panel="form"]').click()
+    assert "实力对比" in c("#detail").inner_text()
+    c('[data-panel="news"]').click()
+    assert "球队新闻" in c("#detail").inner_text()
+    c('[data-panel="forecast"]').click()
+    if c("#grid").count():
+        c("#grid").click()
+        assert c(".heat span").count() == 36
+        c("#grid").click()
+        assert c(".scores div").count() == 5
     assert c("#daily").is_visible()
     with p.expect_download() as d:
         c("#daily").click()
@@ -43,11 +65,17 @@ def exercise(browser, width):
     for opt in c("#date option").all():
         c("#date").select_option(opt.get_attribute("value"))
         for button in c(".match").all():
+            if c("#showList").is_visible():
+                c("#showList").click()
             button.click()
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
             for val in c("#line option").all():
                 c("#line").select_option(val.get_attribute("value"))
                 assert c("#detail .barGroup").count() == 3
+    p.evaluate("Date.now = () => Date.parse(feed.updated) + 91*60000; checkStatus()")
+    assert "快照过期" in c(".sync").text_content()
+    c('[data-nav="1"]').click()
+    assert c(".empty").is_visible()
     assert not errors, errors
     print(width, "OK", len(with_market), "fixtures", count, "combinations", flush=True)
     p.close()

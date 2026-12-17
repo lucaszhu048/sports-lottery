@@ -13,6 +13,12 @@ const exact = (x) => (x == null ? '—' : (x * 100).toFixed(2) + '%');
 const num = (x) => (x == null ? '—' : x.toFixed(2));
 const icon = (name, size = 17) => {
   const icons = {
+    list: 'M4 5h16M4 12h16M4 19h16',
+    grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    star: 'm12 2 3 6.6 7.3.8-5.4 5 1.5 7.2-6.4-3.7-6.4 3.7 1.5-7.2-5.4-5L9 8.6z',
+    chevron: 'm6 9 6 6 6-6',
+    cup: 'M6 3h12v5a6 6 0 1 1-12 0zM6 5H2q0 7 5 7M18 5h4q0 7-5 7M12 14v5m-4 2h8',
+    refresh: 'M21 3v6h-6M3 21v-6h6M4 9a8.5 8.5 0 0 1 16-1m0 7a8.5 8.5 0 0 1-16 1',
     ball: 'M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 7l5 4-2 5H9l-2-5z M12 3v4M4 9l3 2m10 0 3-2M9 16l-2 3m8-3 2 3',
     pair: 'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-3 3m3 5a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l3-3',
     chart: 'M3 3v18h18M7 15l5-6 4 3 5-7',
@@ -35,50 +41,19 @@ const icon = (name, size = 17) => {
     '"/></svg>'
   );
 };
-const teamStyles = {
-  布莱顿: ['BHA', '3077d9'],
-  曼联: ['MUN', 'd44242'],
-  伯恩利: ['BUR', '864057'],
-  狼队: ['WOL', 'bb7806'],
-  水晶宫: ['CRY', '3649a6'],
-  阿森纳: ['ARS', 'd53035'],
-  富勒姆: ['FUL', '626971'],
-  纽卡斯尔: ['NEW', '464c58'],
-  利物浦: ['LIV', 'c51d38'],
-  布伦特福德: ['BRE', 'bc403d'],
-  曼城: ['MCI', '4598cd'],
-  阿斯顿维拉: ['AVL', '992957'],
-  诺丁汉森林: ['NFO', 'd92a46'],
-  伯恩茅斯: ['BOU', '9c2b2a'],
-  桑德兰: ['SUN', 'dd4c51'],
-  切尔西: ['CHE', '204fa4'],
-  热刺: ['TOT', '455896'],
-  埃弗顿: ['EVE', '2459b0'],
-  西汉姆联: ['WHU', '863652'],
-  利兹联: ['LEE', 'b78c0e'],
-};
-function badge(name, big = false) {
-  const [letters, color] = Object.hasOwn(teamStyles, name)
-    ? teamStyles[name]
-    : [
-        Array.from(name).slice(0, 2).join(''),
-        ['4269ba', 'bd533e', '338871', '6145a9'][name.charCodeAt(0) % 4],
-      ];
-  return (
-    '<span class="badge" aria-hidden="true" style="--team:#' +
-    color +
-    '">' +
-    esc(big ? letters : letters[0]) +
-    '</span>'
-  );
+
+function badge(name) {
+  if (Object.hasOwn(crests, name)) return `<img class="badge" alt="" src="${crests[name]}">`;
+  const color = ['326be0', 'cf434e', '1d8a71', '6644c1', 'cf7224'][name.charCodeAt(0) % 5];
+  return `<svg class="badge" viewBox="0 0 32 32" aria-hidden="true"><path fill="#${color}" stroke="#fff" d="m2 9 9-5q5 6 10 0l9 5-3 7-4-2v15H9V14l-4 2z"/><path fill="#fff" opacity=".85" d="M14 7h4v21h-4z"/></svg>`;
 }
 const names = {
-  jc: '竞彩 · 销售日',
-  epl: '英超 · 历史赛程',
-  sample: '竞彩 · 模拟样例',
+  jc: '竞彩足球',
+  epl: '英超历史',
+  sample: '模拟赛程',
   custom: '我的 CSV',
 };
-const pages = ['赛事分析', '二场组合', '历史回测', '数据管理'];
+const pages = ['赛事预测', '二场组合', '历史回测', '数据管理'];
 const hint = (txt, warn = false) =>
   '<div class="hint ' +
   (warn ? 'warn' : '') +
@@ -171,324 +146,343 @@ function chooseDay(d) {
   day = data.days.get(d);
   page = 0;
   query = '';
+  savedOnly = false;
+  expanded = false;
+  panel = 'forecast';
   choose(0);
 }
 function choose(i) {
   selected = day[i];
+  grid = false;
   line = selected.normal ? 0 : selected.line;
   reveal = false;
+}
+let phaseKey;
+let panel = 'forecast',
+  savedOnly = false,
+  expanded = false,
+  grid = false;
+const saved = new Set();
+try {
+  for (const key of JSON.parse(localStorage.getItem('match-favorites') || '[]')) saved.add(key);
+} catch {
+  /* Storage can be unavailable in private browsing. */
+}
+const matchKey = (r) => JSON.stringify([source, r.date, r.code, r.home, r.away]);
+const isSaved = (r) => saved.has(matchKey(r));
+const prettyDate = (d) => {
+  const [, m, n] = d.split('-');
+  return +m + '月' + +n + '日 周' + '日一二三四五六'[new Date(d + 'T12:00:00Z').getUTCDay()];
+};
+function datePicker() {
+  const dates = [...data.days.keys()],
+    i = dates.indexOf(date);
+  const arrow = (dir, label, disabled) =>
+    `<button class="square" id="${dir}" aria-label="${label}" ${disabled ? 'disabled' : ''}>${icon('right', 19)}</button>`;
+  return `<div class="datebox">${arrow('earlier', '上一个比赛日', !i)}<label>${icon('calendar', 18)}${prettyDate(date)}${icon('chevron', 15)}
+ <select id="date" aria-label="${source === 'jc' ? '销售日' : '比赛日期'}">${dates
+   .reverse()
+   .map(
+     (d) =>
+       `<option value="${d}" ${date === d ? 'selected' : ''}>${d} 周${prettyDate(d).at(-1)}</option>`,
+   )
+   .join('')}</select></label>${arrow('later', '下一个比赛日', i === dates.length - 1)}</div>`;
 }
 function render() {
   $('nav').innerHTML = pages
     .map(
       (x, i) =>
-        '<button data-nav="' +
-        i +
-        '" ' +
-        (section === i ? 'aria-current="page" class="active"' : '') +
-        '>' +
-        icon(['ball', 'pair', 'chart', 'disk'][i]) +
-        x +
-        '</button>',
+        `<button data-nav="${i}" ${section === i ? 'aria-current="page"' : ''}>${icon(['ball', 'pair', 'chart', 'disk'][i], 21)}${x}</button>`,
     )
     .join('');
-  const info = [
-    source === 'jc'
-      ? '竞彩足球 · 按销售日分组，开球时间可能在次日'
-      : source === 'epl'
-        ? '英超历史回放 · 英国当地时间 · 默认隐藏赛果'
-        : source === 'sample'
-          ? '虚构数据 · 按销售日分组 · 非实时赛程'
-          : '本机导入 · 按 CSV 日期与时间显示',
-    '仅组合同日不同场次 · 联合概率按独立假设计算',
-    '按日期滚动预测 · 仅对比双方都有赛前估计的已完赛样本',
-    '数据在本机浏览器中处理，不会上传到服务器',
+  const dataset = select(
+    'dataset',
+    Object.keys(names)
+      .filter((k) => datasets[k])
+      .map((k) => [k, names[k]]),
+    source,
+    '数据集',
+  );
+  $('tools').innerHTML = (source === 'jc' ? liveHeader() : '') + dataset;
+  const descriptions = [
+    '',
+    '同一比赛日的两场比赛，按联合概率、赔率或理论期望排序。',
+    '对比模型与市场在已完赛场次中的预测表现。',
+    '管理本地数据，了解各项指标和数据来源。',
   ];
+  const warnings =
+    source === 'jc' && feed.warnings.length ? hint(feed.warnings.map(esc).join('，'), true) : '';
   $('main').innerHTML =
-    '<div class="between title"><div><h1>' +
-    pages[section] +
-    '</h1><p class="sub">' +
-    info[section] +
-    '</p></div><div class="toolbar">' +
-    select(
-      'dataset',
-      Object.keys(names)
-        .filter((k) => datasets[k])
-        .map((k) => [k, names[k]]),
-      source,
-      '数据集',
-      'disk',
-    ) +
-    (section < 2
-      ? select(
-          'date',
-          [...data.days.keys()].reverse().map((d) => [d, d]),
-          date,
-          '比赛日期',
-          'calendar',
-        )
+    warnings +
+    (section
+      ? `<div class="between title"><div><h1>${pages[section]}</h1><p class="sub">${descriptions[section]}</p></div>${section === 1 ? datePicker() : ''}</div>`
       : '') +
-    '</div></div>' +
-    (source === 'jc' ? liveHeader() : '') +
     '<div id="body"></div>';
-  click('refreshFeed', () => location.reload());
-  click('daily', () => download(date + '-赛前研究.txt', dailyReport(day), 'text/plain;charset=utf-8'));
+  click('refreshFeed', () => {
+    if (!datasets.custom || confirm('重新载入将清除本次导入的数据，继续吗？')) location.reload();
+  });
   ctrl('dataset', (key) => {
     load(key);
     render();
   });
-  ctrl('date', (d) => {
+  [matches, combos, backtest, manage][section]();
+  phaseKey = statusSignature();
+  const setDay = (d) => {
     chooseDay(d);
     render();
-  });
-  [matches, combos, backtest, manage][section]();
+  };
+  ctrl('date', setDay);
+  const days = [...data.days.keys()];
+  click('earlier', () => setDay(days[days.indexOf(date) - 1]));
+  click('later', () => setDay(days[days.indexOf(date) + 1]));
 }
 $('nav').onclick = (e) => {
   const target = e.target.closest('[data-nav]');
   if (target) {
     section = +target.dataset.nav;
     page = 0;
+    expanded = false;
     render();
+    window.scrollTo(0, 0);
   }
 };
 function matches() {
-  $('body').innerHTML =
-    '<div class="layout"><section class="card"><div class="listhead"><div class="between"><h2>当日赛程</h2><span class="tag">' +
-    day.length +
-    ' 场比赛</span></div><div class="search">' +
-    icon('search', 16) +
-    '<input type="search" id="search" placeholder="搜索球队或编号" aria-label="搜索球队或编号" value="' +
-    esc(query) +
-    '"></div></div><div id="list"></div></section><section id="detail" class="detail"></section></div>';
+  $('body').innerHTML = `<div class="layout">
+ <section class="card schedule" aria-label="当日赛程">
+ <div class="datebar">${datePicker()}<button id="showList" aria-controls="fixtures">${icon('list', 18)}赛程 (${day.length})</button></div>
+ <div id="fixtures">
+ <div class="filters"><label class="search">${icon('search', 19)}<input type="search" id="search" placeholder="搜索球队、联赛或编号" aria-label="搜索球队、联赛或编号" value="${esc(query)}"></label>
+ <button id="bookmarks" aria-pressed="${savedOnly}">${icon('star', 17)}关注</button></div>
+ <div id="list"></div></div></section>
+ <section id="detail" aria-label="比赛详情"></section></div>`;
+  const show = (val) => {
+    expanded = val;
+    $('fixtures').classList.toggle('open', val);
+    $('showList').setAttribute('aria-expanded', val);
+    $('showList').innerHTML = val ? icon('x') + '收起' : icon('list', 18) + '赛程 (' + day.length + ')';
+    if (val) $('list').querySelector('.chosen')?.scrollIntoView({ block: 'nearest' });
+  };
+  click('showList', () => show(!expanded));
+  click('bookmarks', () => {
+    savedOnly = !savedOnly;
+    $('bookmarks').setAttribute('aria-pressed', savedOnly);
+    list();
+  });
   $('search').oninput = (e) => {
     query = e.target.value;
     list();
   };
   $('list').onclick = (e) => {
+    const star = e.target.closest('[data-star]');
+    if (star) {
+      const r = day[+star.dataset.star],
+        k = matchKey(r);
+      if (saved.has(k)) saved.delete(k);
+      else saved.add(k);
+      if (source !== 'custom')
+        try {
+          localStorage.setItem(
+            'match-favorites',
+            JSON.stringify([...saved].filter((s) => !s.startsWith('["custom",'))),
+          );
+        } catch {}
+      list();
+      $('list')
+        .querySelector('[data-star="' + star.dataset.star + '"]')
+        ?.focus({ preventScroll: true });
+      return;
+    }
     const target = e.target.closest('[data-index]');
     if (target) {
       choose(+target.dataset.index);
-      for (const b of $('list').querySelectorAll('button')) {
+      for (const b of $('list').querySelectorAll('.match')) {
         b.classList.toggle('chosen', b === target);
         b.setAttribute('aria-pressed', b === target);
       }
+      show(false);
       detail();
+      if (matchMedia('(max-width: 800px)').matches || $('detail').getBoundingClientRect().top < 0)
+        window.scrollTo(0, 0);
     }
   };
   list();
   detail();
-  $('list').querySelector('.chosen')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  show(expanded);
 }
 function list() {
+  const visible = day
+    .map((r, i) => ({ r, i }))
+    .filter(
+      ({ r }) =>
+        (!savedOnly || isSaved(r)) &&
+        [r.home, r.away, r.code, r.league].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+    );
+  const groups = new Map();
+  for (const { r } of visible) groups.set(r.league, (groups.get(r.league) || 0) + 1);
+  let last;
   $('list').innerHTML =
-    day
-      .map((r, i) => {
-        if (
-          ![r.home, r.away, r.code, r.league]
-            .join(' ')
-            .toLowerCase()
-            .includes(query.trim().toLowerCase())
-        )
-          return '';
+    visible
+      .map(({ r, i }) => {
+        const group =
+          last !== r.league
+            ? `<div class="league">${icon('cup', 17)}${esc(r.league)}<small>${groups.get(r.league)} 场</small></div>`
+            : '';
+        last = r.league;
+        const clubs = [r.home, r.away]
+          .map((t) => `<span class="club">${badge(t)}<span>${esc(t)}</span></span>`)
+          .join('');
         return (
-          '<button class="match ' +
-          (r === selected ? 'chosen' : '') +
-          '" aria-pressed="' +
-          (r === selected) +
-          '" data-index="' +
-          i +
-          '"><span class="matchtime"><b>' +
-          (r.live && r.live.kickoff.slice(0, 10) !== r.date ? '次日 ' : '') +
-          r.time +
-          '</b>' +
-          esc(source === 'epl' ? r.league : r.code) +
-          '</span><span>' +
-          [r.home, r.away].map((t) => '<span class="club">' + badge(t) + esc(t) + '</span>').join('') +
-          '</span>' +
-          icon('right', 15) +
-          '</button>'
+          group +
+          `<div class="fixture"><button class="match ${r === selected ? 'chosen' : ''}" aria-pressed="${r === selected}" data-index="${i}">
+   <span class="matchtime"><b>${r.time}${r.live && r.live.kickoff.slice(0, 10) !== date ? '<sup title="次日开球">+1</sup>' : ''}</b>${esc(r.code)}</span>
+   <span class="clubs">${clubs}</span></button>
+   <button class="star" data-star="${i}" aria-label="关注 ${esc(r.home + ' 对 ' + r.away)}" aria-pressed="${isSaved(r)}">${icon('star', 19)}</button></div>`
         );
       })
-      .join('') || '<div class="empty">没有匹配的比赛</div>';
+      .join('') || `<div class="empty">${savedOnly ? '当日没有匹配的关注赛事' : '没有匹配的比赛'}</div>`;
 }
-const pitch =
-  '<svg class="pitch" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor"><path d="M400 0v220M0 37h110v146H0m0-108h39v70H0M800 37H690v146h110m0-108h-39v70h39M110 78q29 32 0 64M690 78q-29 32 0 64"/><circle cx="400" cy="110" r="62"/><circle cx="400" cy="110" r="3" fill="currentColor"/></svg>';
-function detail() {
-  const r = selected,
-    info = r.info;
+function hero(r) {
+  const team = (t) => `<div class="team">${badge(t)}<b>${esc(t)}</b></div>`;
+  const status = r.done
+    ? `<button id="reveal">${reveal ? '隐藏赛果' : '查看赛果'}</button>`
+    : r.live
+      ? '<span id="phase">' + currentStatus(r) + '</span>'
+      : source === 'sample'
+        ? '模拟'
+        : '未完赛';
+  const kickoff = r.live?.kickoff.slice(0, 10) || date;
+  return `<div class="card headline"><div class="hero">
+ <div class="hero-top"><span>${icon('cup', 17)}${esc(r.league)}<i></i>${esc(r.code)}</span>
+ ${r.live ? `<button id="daily" aria-label="导出当日分析">${icon('down', 17)}<span>导出分析</span></button>` : ''}</div>
+ <div class="duel">${team(r.home)}
+ <div class="kick"><span>${kickoff.replaceAll('-', '.')}</span><strong>${reveal ? r.hg + ' : ' + r.ag : r.time}</strong><div>${status}</div></div>
+ ${team(r.away)}</div>
+ <div class="timing">${r.live ? '北京时间 · ' + timeStamp(r.live.end) + ' 截止销售' : source === 'epl' ? '英超历史回放 · 英国当地时间' : source === 'sample' ? '模拟赛程 · 虚构数据' : '本地导入'}</div></div>
+ <div class="tabs" aria-label="比赛视图">${[
+   ['forecast', '预测分析'],
+   ['form', '球队近况'],
+   ['odds', '赔率变化'],
+   ['news', '赛事资讯'],
+ ]
+   .filter(([k]) => r.live || k === 'forecast' || k === 'form')
+   .map(([k, v]) => `<button data-panel="${k}" aria-pressed="${panel === k}">${v}</button>`)
+   .join('')}</div></div>`;
+}
+function forecast(r) {
   const o = r.offers.find((x) => x.line === line) || E.offer(r, line, null);
-  const team = (name, where) =>
-    '<div class="team">' + badge(name, true) + esc(name) + '<small>' + where + '</small></div>';
-  const lines =
-    r.live && (r.normal || r.hand)
-      ? r.offers.filter((x) => x.odds).map((x) => x.line)
-      : r.line
-        ? [0, r.line]
-        : [0, -1, 1, -2, 2];
-  const hero =
-    '<div class="hero">' +
-    pitch +
-    '<div class="between"><span class="flag">' +
-    esc(r.league) +
-    '　' +
-    esc(r.code) +
-    '</span>' +
-    (r.done
-      ? '<button id="reveal">' + (reveal ? '隐藏赛果' : '查看赛果') + '</button>'
-      : '<span>' + (r.live ? currentStatus(r) : '无赛果') + '</span>') +
-    '</div><div class="duel">' +
-    team(r.home, '主队') +
-    '<div><strong>' +
-    (reveal ? r.hg + ' : ' + r.ag : 'VS') +
-    '</strong><small>' +
-    (r.live ? timeStamp(r.live.kickoff) : r.time) +
-    '</small></div>' +
-    team(r.away, '客队') +
-    '</div></div>';
+  const lines = r.live
+    ? r.offers.filter((x) => x.odds).map((x) => x.line)
+    : r.line
+      ? [0, r.line]
+      : [0, -1, 1, -2, 2];
   const pick = select(
     'line',
-    lines.map((n) => [n, n ? '让球 ' + E.signed(n) + (r.line ? '' : ' · 模拟') : '胜平负']),
+    (lines.length ? lines : [0]).map((n) => [
+      n,
+      n ? '让球 ' + E.signed(n) + (r.line ? '' : ' · 模拟') : '胜平负',
+    ]),
     line,
     '选择玩法',
   );
-  const series = o.model || o.base;
-  const legend =
-    '<div class="legend">' +
-    (o.model ? '<span class="dot">模型预测</span>' : '') +
-    (o.base ? '<span class="dot gray">市场概率</span>' : '') +
-    (line ? '<span>主队 ' + E.signed(line) + ' 球</span>' : '') +
-    '</div>';
-  const track = (p, gray) =>
-    '<div class="track ' + (gray ? 'gray' : '') + '"><i style="width:' + p * 100 + '%"></i></div>';
-  const bars = series
-    ? E.labels(line)
-        .map(
-          (name, i) =>
-            '<div class="barGroup"><b>' +
-            name +
-            '</b><div class="bars">' +
-            (o.model ? track(o.model[i], false) : '') +
-            (o.base ? track(o.base[i], true) : '') +
-            '</div><div class="nums"><strong>' +
-            pct(series[i]) +
-            '</strong>' +
-            (o.base && o.model ? pct(o.base[i]) : '') +
-            '</div><div class="price">赔率<b>' +
-            num(o.odds?.[i]) +
-            '</b></div></div>',
-        )
-        .join('')
-    : '';
-  let note;
-  if (!series) note = hint('该玩法没有可用赔率，历史场次也不足，暂无法估计概率。', true);
-  else if (r.live && !r.live.quoteAt)
-    note = hint('没有留存赛前预测，仅展示市场数据，不计入模型成绩。', true);
-  else if (r.live && !r.live.info) note = hint('未取得经过匹配的模型数据，仅展示市场概率。', true);
+  const series = o.model || o.base,
+    labels = E.labels(line);
+  let note = '';
+  if (!series) note = hint('没有可用赔率或足够的赛前记录，暂无法估计概率。', true);
   else if (!o.model)
     note = hint(
-      '双方各需至少 5 场同联赛历史记录。当前仅展示赔率归一化后的市场概率，未生成模型预测。',
-      true,
+      r.live && !r.live.quoteAt
+        ? '未留存赛前预测，以下赔率不计入模型成绩。'
+        : '赛前样本不足或未匹配，仅展示赔率归一化后的市场概率。',
     );
-  else if (!o.base) note = hint('仅按比分分布模拟。没有该玩法的赔率，不纳入二场组合和回测。');
-  else {
-    const i = E.indexMax(series),
-      diff = (o.model[i] - o.base[i]) * 100;
-    note = hint(
-      '模型估计' +
-        E.labels(line)[i] +
-        '概率最高，为 <b>' +
-        pct(series[i]) +
-        '</b>，比市场概率' +
-        (diff > 0 ? '高' : '低') +
-        ' ' +
-        Math.abs(diff).toFixed(1) +
-        ' 个百分点。',
-    );
+  else if (!o.base) note = hint('此玩法按比分分布模拟，未参与组合和回测。');
+  const chart = series
+    ? `<div class="numbers">${series.map((p, i) => `<div class="barGroup"><span>${labels[i]}</span><strong>${(p * 100).toFixed(1)}<em>%</em></strong></div>`).join('')}</div>
+ <div class="distribution" aria-hidden="true">${series.map((p) => `<i style="flex:${p}"></i>`).join('')}</div>`
+    : '';
+  const ref = !line && r.live?.extra?.reference;
+  const row = (title, values) =>
+    `<div class="metric"><span>${title}</span>${values.map((x) => `<b>${x}</b>`).join('')}</div>`;
+  const comparison = o.base
+    ? `<div class="metrics">${row('数据对比', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${row('市场概率', o.base.map(pct))}${ref ? row('国际概率', E.market(ref.latest).map(pct)) : ''}</div>`
+    : '';
+  const method = `<details class="method"><summary>${icon('info', 16)}概率说明</summary><p>${o.model ? '模型结合 Elo 和近期进失球，用泊松分布计算各比分的概率。' : ''}市场概率由三项赔率取倒数后归一化。${ref ? '国际概率来自 ' + esc(ref.provider) + ' 的同场胜平负报价。' : ''}${r.live?.quoteAt ? ' 赛前采集于 ' + timeStamp(r.live.quoteAt) + '。' : ''}</p></details>`;
+  return `<div class="card pad prediction"><div class="between"><h2>${o.model ? '赛果预测' : o.base ? '市场概率' : '赛果分析'}</h2>${pick}</div>${chart}${note}${comparison}${method}</div>
+ <div class="split">${scores(r)}${strength(r)}</div>`;
+}
+function strength(r) {
+  const elo = (i) => (r.info.games[i] ? Math.round(r.info.elo[i]) : '—');
+  const info = r.info,
+    form = r.live?.extra?.form;
+  const stat = (a, label, b) => `<div class="stat"><b>${a}</b><span>${label}</span><b>${b}</b></div>`;
+  return `<section class="card pad"><h2>实力对比</h2>
+ ${stat(badge(r.home) + esc(r.home), '球队', esc(r.away) + badge(r.away))}
+ ${form ? stat(results(form[0]), '近五场', results(form[1])) : ''}
+ ${stat(elo(0), 'Elo 评分', elo(1))}
+ ${stat(num(info.rates?.[0]), '预期进球', num(info.rates?.[1]))}
+ ${stat(info.games[0], '历史场次', info.games[1])}
+ <p class="sub mt">${r.live ? '取采集日前近三个月同赛事已完赛记录。' : '仅使用此前日期的同联赛赛果。'}预期进球为模型估计。</p></section>`;
+}
+function scores(r) {
+  let chart = '<div class="empty">历史样本不足，暂无比分分布</div>';
+  if (r.info.rates) {
+    const [h, a] = r.info.rates.map(E.poisson);
+    const all = h.flatMap((v, i) => a.map((w, j) => ({ i, j, p: v * w }))).sort((x, y) => y.p - x.p),
+      peak = all[0].p;
+    if (grid) {
+      const axis = [0, 1, 2, 3, 4, 5];
+      const cells = axis
+        .map(
+          (i) =>
+            `<b>${i}</b>` +
+            axis
+              .map((j) => {
+                const p = h[i] * a[j],
+                  alpha = 0.04 + (0.93 * p) / peak;
+                return `<span title="${i} : ${j} · ${exact(p)}" style="background:rgba(28,94,232,${alpha});color:${alpha > 0.62 ? 'white' : '#152445'}">${(p * 100).toFixed(1)}</span>`;
+              })
+              .join(''),
+        )
+        .join('');
+      chart = `<div class="heat"><b></b>${axis.map((i) => '<b>' + i + '</b>').join('')}${cells}</div><small>主队 ↓ 客队 → · 仅列 0 至 5 球，单位 %</small>`;
+    } else
+      chart =
+        '<div class="scores">' +
+        all
+          .slice(0, 5)
+          .map(
+            ({ i, j, p }) =>
+              `<div><b>${i} : ${j}</b><span><i style="width:${(p / peak) * 100}%"></i></span>${pct(p)}</div>`,
+          )
+          .join('') +
+        '</div><small>按模型概率排序 · 主队在前</small>';
   }
-  const compare =
-    '<div class="card pad"><div class="between"><h2>赛果概率</h2>' +
-    pick +
-    '</div>' +
-    legend +
-    bars +
-    note +
-    (r.live
-      ? '<p class="sub mt">销售截止 ' +
-        timeStamp(r.live.end) +
-        ' · 开球 ' +
-        timeStamp(r.live.kickoff) +
-        ' · ' +
-        (r.live.quoteAt ? '报价采集 ' + timeStamp(r.live.quoteAt) : '无赛前记录') +
-        '</p>'
-      : '') +
-    '</div>';
-  const stat = (a, title, b) =>
-    '<div class="stat"><b>' +
-    esc(a) +
-    '</b><span class="sub">' +
-    title +
-    '</span><b>' +
-    esc(b) +
-    '</b></div>';
-  const stats =
-    '<div class="card pad"><h2>赛前实力对比</h2>' +
-    stat(r.home, '球队', r.away) +
-    stat(info.games[0], '历史场次', info.games[1]) +
-    stat(
-      info.games[0] ? Math.round(info.elo[0]) : '—',
-      'Elo 评分',
-      info.games[1] ? Math.round(info.elo[1]) : '—',
-    ) +
-    stat(num(info.rates?.[0]), '预期进球', num(info.rates?.[1])) +
-    (r.live
-      ? '<p class="sub mt">使用近三个自然月内采集日前已完赛的同赛事记录。少于 5 场不估计，样本较小时结果波动较大。</p></div>'
-      : '<p class="sub mt">仅使用此前日期的同联赛赛果。预期进球由模型估算，未接入射门事件数据。</p></div>');
-  let heat =
-    '<div class="card pad"><div class="between"><h2>比分分布</h2><small>主队 ↓　客队 →</small></div>';
-  if (info.rates) {
-    const [h, a] = info.rates.map(E.poisson),
-      peak = Math.max(...h) * Math.max(...a);
-    let cells = '<b></b>' + [0, 1, 2, 3, 4, 5].map((i) => '<b>' + i + '</b>').join('');
-    for (let i = 0; i < 6; i++) {
-      cells += '<b>' + i + '</b>';
-      for (let j = 0; j < 6; j++) {
-        const p = h[i] * a[j],
-          alpha = 0.045 + (0.94 * p) / peak;
-        cells +=
-          '<span title="' +
-          i +
-          ' : ' +
-          j +
-          ' · ' +
-          exact(p) +
-          '" style="background:rgba(4,118,83,' +
-          alpha +
-          ');color:' +
-          (alpha > 0.65 ? 'white' : '#102b24') +
-          '">' +
-          (p * 100).toFixed(1) +
-          '</span>';
-      }
-    }
-    heat +=
-      '<div class="heat">' + cells + '</div><small>单位 % · 仅展示双方各进 0 至 5 球的情况</small>';
-  } else heat += '<div class="empty">历史样本不足，暂无比分分布</div>';
-  $('detail').innerHTML =
-    hero +
-    compare +
-    (r.live ? contextPanel(r) : '') +
-    '<div class="split">' +
-    stats +
-    heat +
-    '</div></div>';
+  return `<section class="card pad"><div class="between"><h2>比分分布</h2>${r.info.rates ? `<button id="grid" class="link">${icon(grid ? 'list' : 'grid', 16)}${grid ? '前五名' : '热力图'}</button>` : ''}</div>${chart}</section>`;
+}
+function detail() {
+  const r = selected;
+  $('detail').innerHTML = hero(r) + (panel === 'forecast' ? forecast(r) : contextPanel(r, panel));
+  click('daily', () => download(date + '-赛前研究.txt', dailyReport(day), 'text/plain;charset=utf-8'));
   click('reveal', () => {
     reveal = !reveal;
+    detail();
+  });
+  click('grid', () => {
+    grid = !grid;
     detail();
   });
   ctrl('line', (v) => {
     line = Number(v);
     detail();
   });
+  $('detail')
+    .querySelectorAll('[data-panel]')
+    .forEach(
+      (button) =>
+        (button.onclick = () => {
+          panel = button.dataset.panel;
+          detail();
+        }),
+    );
 }
 function download(name, content, type = 'text/csv;charset=utf-8') {
   const a = document.createElement('a');
@@ -535,6 +529,7 @@ const pickName = (c) =>
 function combos() {
   const eligible = source === 'jc' ? day.filter((r) => currentStatus(r) === '赛前') : day;
   const results = E.pairs(eligible, mode, basis, sort);
+  page = Math.min(page, Math.max(0, Math.ceil(results.length / 20) - 1));
   const src = (c) => (basis === 'base' || !c.o.model ? '市场' : '模型');
   const leg = (c) =>
     '<b>' +
@@ -608,19 +603,17 @@ function combos() {
   $('body').innerHTML =
     controls +
     hint(
-      (source === 'jc'
-        ? '当前快照内有 ' + eligible.length + ' 场有效赛前记录。已截止、已完赛及过期场次不参与。'
-        : '') +
+      (source === 'jc' ? '有效赛前场次 ' + eligible.length + ' 场，' : '') +
         '共 <b>' +
         results.length.toLocaleString() +
-        ' 种</b> 组合。仅计入有完整赔率的玩法。同日赛事可能相关，概率相乘只是一种近似。理论期望 = 联合概率 × 组合赔率 − 1。',
+        ' 种</b>组合。联合概率假定两场比赛相互独立，实际可能存在关联。',
     ) +
     '<div class="card mt pairs">' +
     (view
       ? table(['排名', '第一场', '第二场', '联合概率', '组合赔率', '平衡概率', '理论期望'], view)
       : empty('没有满足条件的组合，请检查场次数量、赔率和所选概率来源。')) +
     pagination(results.length) +
-    '</div>';
+    '</div><p class="sub mt">仅计入赔率完整的玩法。理论期望 = 联合概率 × 组合赔率 − 1。</p>';
   ctrl('mode', (v) => {
     mode = v;
     page = 0;
@@ -675,6 +668,16 @@ function seasonOf(r) {
   return source === 'epl' ? r.code.slice(0, 4) : r.date.slice(0, 4);
 }
 function backtest() {
+  renderBacktest();
+  for (const table of $('body').querySelectorAll('table')) {
+    table.classList.add('review');
+    const headers = Array.from(table.tHead.rows[0].cells, (cell) => cell.textContent);
+    for (const row of table.tBodies[0].rows) {
+      for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex];
+    }
+  }
+}
+function renderBacktest() {
   const years = [...new Set(data.rows.map(seasonOf))].reverse();
   const scope = data.rows.filter((r) => season === 'all' || seasonOf(r) === season);
   const b = E.backtest(scope, testMode),
@@ -693,7 +696,6 @@ function backtest() {
       ],
       season,
       '时间范围',
-      'calendar',
     ) +
     select(
       'testMode',
@@ -1086,13 +1088,37 @@ function importDialog() {
     section = 0;
     dialog.close();
     render();
+    window.scrollTo(0, 0);
     $('toast').textContent = '已导入 ' + data.rows.length + ' 场比赛';
     $('toast').hidden = false;
     setTimeout(() => ($('toast').hidden = true), 2600);
   });
   dialog.showModal();
 }
-$('import').innerHTML = icon('up') + '导入数据';
+$('import').innerHTML = icon('up') + '<span>导入数据</span>';
 click('import', importDialog);
 load(source);
 render();
+
+// A tab may stay open across the sales deadline or past snapshot expiry.
+function statusSignature() {
+  if (source !== 'jc') return '';
+  return [isStale(), ...day.map(currentStatus)].join('|');
+}
+function checkStatus() {
+  if (source !== 'jc' || document.hidden || $('dialog').open) return;
+  const key = statusSignature();
+  if (key === phaseKey) return;
+  phaseKey = key;
+  const sync = document.querySelector('.sync');
+  if (isStale() && sync) {
+    sync.classList.add('old');
+    sync.querySelector('span').textContent = '快照过期';
+  }
+  if ($('phase')) $('phase').textContent = currentStatus(selected);
+  if (section === 1) combos();
+}
+if (feed) {
+  setInterval(checkStatus, 30000);
+  document.addEventListener('visibilitychange', checkStatus);
+}
