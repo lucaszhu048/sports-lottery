@@ -1034,3 +1034,85 @@ dialog {
     content: '理论期望';
   }
 }
+.feedbar,
+.formline,
+.results {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.feedbar,
+.formline {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.feedbar {
+  padding: 10px 15px;
+  color: #21644e;
+  background: #e2f2ea;
+  border-radius: 9px;
+  font-size: 13px;
+  margin-bottom: 18px;
+}
+.feedbar.old {
+  background: #fff3dc;
+  color: #824809;
+}
+.feedbar button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.formline {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.results {
+  gap: 5px;
+}
+.result {
+  width: 25px;
+  line-height: 25px;
+  text-align: center;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.result胜 {
+  color: #086641;
+  background: #ddf3e9;
+}
+.result平 {
+  color: #516461;
+  background: #eef2f1;
+}
+.result负 {
+  color: #a24021;
+  background: #fff0e7;
+}
+.divider,
+.change {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.changes {
+  max-height: 280px;
+  overflow: auto;
+}
+.matchtime {
+  max-width: 78px;
+}
+@media (max-width: 600px) {
+  .feedbar {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .duel small {
+    font-size: 11px;
+  }
+  .matchtime b {
+    font-size: 12px;
+  }
+  .formline {
+    font-size: 12px;
+  }
+}

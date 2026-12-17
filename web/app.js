@@ -72,7 +72,12 @@ function badge(name, big = false) {
     '</span>'
   );
 }
-const names = { epl: '英超 · 历史赛程', sample: '竞彩 · 模拟样例', custom: '我的 CSV' };
+const names = {
+  jc: '竞彩 · 销售日',
+  epl: '英超 · 历史赛程',
+  sample: '竞彩 · 模拟样例',
+  custom: '我的 CSV',
+};
 const pages = ['赛事分析', '二场组合', '历史回测', '数据管理'];
 const hint = (txt, warn = false) =>
   '<div class="hint ' +
@@ -133,7 +138,7 @@ const cards = (rows) =>
 const btn = (id, txt, sym = 'down') =>
   '<button id="' + id + '" class="btn">' + icon(sym) + txt + '</button>';
 const empty = (t) => '<div class="card empty">' + t + '</div>';
-let source = datasets.epl ? 'epl' : 'sample',
+let source = datasets.jc ? 'jc' : datasets.epl ? 'epl' : 'sample',
   data,
   date,
   day,
@@ -151,8 +156,10 @@ let mode = 'all',
 const cache = {};
 function load(key) {
   source = key;
-  data = cache[key] ??= E.run(datasets[key]);
-  chooseDay([...data.days.keys()].at(-1));
+  data = cache[key] ??=
+    key === 'jc' ? restoreForecasts(E.parse(datasets.jc), feed) : E.run(datasets[key]);
+  const openDay = key === 'jc' ? data.rows.find((r) => currentStatus(r) === '赛前')?.date : null;
+  chooseDay(openDay || [...data.days.keys()].at(-1));
   season = 'all';
   mode = 'all';
   basis = 'auto';
@@ -186,11 +193,13 @@ function render() {
     )
     .join('');
   const info = [
-    source === 'epl'
-      ? '英超历史回放 · 英国当地时间 · 默认隐藏赛果'
-      : source === 'sample'
-        ? '虚构数据 · 按销售日分组 · 非实时赛程'
-        : '本机导入 · 按 CSV 日期与时间显示',
+    source === 'jc'
+      ? '竞彩足球 · 按销售日分组，开球时间可能在次日'
+      : source === 'epl'
+        ? '英超历史回放 · 英国当地时间 · 默认隐藏赛果'
+        : source === 'sample'
+          ? '虚构数据 · 按销售日分组 · 非实时赛程'
+          : '本机导入 · 按 CSV 日期与时间显示',
     '仅组合同日不同场次 · 联合概率按独立假设计算',
     '按日期滚动预测 · 仅对比双方都有赛前估计的已完赛样本',
     '数据在本机浏览器中处理，不会上传到服务器',
@@ -219,7 +228,11 @@ function render() {
           'calendar',
         )
       : '') +
-    '</div></div><div id="body"></div>';
+    '</div></div>' +
+    (source === 'jc' ? liveHeader() : '') +
+    '<div id="body"></div>';
+  click('refreshFeed', () => location.reload());
+  click('daily', () => download(date + '-赛前研究.txt', dailyReport(day), 'text/plain;charset=utf-8'));
   ctrl('dataset', (key) => {
     load(key);
     render();
@@ -285,6 +298,7 @@ function list() {
           '" data-index="' +
           i +
           '"><span class="matchtime"><b>' +
+          (r.live && r.live.kickoff.slice(0, 10) !== r.date ? '次日 ' : '') +
           r.time +
           '</b>' +
           esc(source === 'epl' ? r.league : r.code) +
@@ -305,7 +319,12 @@ function detail() {
   const o = r.offers.find((x) => x.line === line) || E.offer(r, line, null);
   const team = (name, where) =>
     '<div class="team">' + badge(name, true) + esc(name) + '<small>' + where + '</small></div>';
-  const lines = r.line ? [0, r.line] : [0, -1, 1, -2, 2];
+  const lines =
+    r.live && (r.normal || r.hand)
+      ? r.offers.filter((x) => x.odds).map((x) => x.line)
+      : r.line
+        ? [0, r.line]
+        : [0, -1, 1, -2, 2];
   const hero =
     '<div class="hero">' +
     pitch +
@@ -316,13 +335,13 @@ function detail() {
     '</span>' +
     (r.done
       ? '<button id="reveal">' + (reveal ? '隐藏赛果' : '查看赛果') + '</button>'
-      : '<span>无赛果</span>') +
+      : '<span>' + (r.live ? currentStatus(r) : '无赛果') + '</span>') +
     '</div><div class="duel">' +
     team(r.home, '主队') +
     '<div><strong>' +
     (reveal ? r.hg + ' : ' + r.ag : 'VS') +
     '</strong><small>' +
-    r.time +
+    (r.live ? timeStamp(r.live.kickoff) : r.time) +
     '</small></div>' +
     team(r.away, '客队') +
     '</div></div>';
@@ -362,6 +381,9 @@ function detail() {
     : '';
   let note;
   if (!series) note = hint('该玩法没有可用赔率，历史场次也不足，暂无法估计概率。', true);
+  else if (r.live && !r.live.quoteAt)
+    note = hint('没有留存赛前预测，仅展示市场数据，不计入模型成绩。', true);
+  else if (r.live && !r.live.info) note = hint('未取得经过匹配的模型数据，仅展示市场概率。', true);
   else if (!o.model)
     note = hint(
       '双方各需至少 5 场同联赛历史记录。当前仅展示赔率归一化后的市场概率，未生成模型预测。',
@@ -390,6 +412,15 @@ function detail() {
     legend +
     bars +
     note +
+    (r.live
+      ? '<p class="sub mt">销售截止 ' +
+        timeStamp(r.live.end) +
+        ' · 开球 ' +
+        timeStamp(r.live.kickoff) +
+        ' · ' +
+        (r.live.quoteAt ? '报价采集 ' + timeStamp(r.live.quoteAt) : '无赛前记录') +
+        '</p>'
+      : '') +
     '</div>';
   const stat = (a, title, b) =>
     '<div class="stat"><b>' +
@@ -409,7 +440,9 @@ function detail() {
       info.games[1] ? Math.round(info.elo[1]) : '—',
     ) +
     stat(num(info.rates?.[0]), '预期进球', num(info.rates?.[1])) +
-    '<p class="sub mt">仅使用此前日期的同联赛赛果。预期进球由模型估算，未接入射门事件数据。</p></div>';
+    (r.live
+      ? '<p class="sub mt">使用近三个自然月内采集日前已完赛的同赛事记录。少于 5 场不估计，样本较小时结果波动较大。</p></div>'
+      : '<p class="sub mt">仅使用此前日期的同联赛赛果。预期进球由模型估算，未接入射门事件数据。</p></div>');
   let heat =
     '<div class="card pad"><div class="between"><h2>比分分布</h2><small>主队 ↓　客队 →</small></div>';
   if (info.rates) {
@@ -440,7 +473,14 @@ function detail() {
     heat +=
       '<div class="heat">' + cells + '</div><small>单位 % · 仅展示双方各进 0 至 5 球的情况</small>';
   } else heat += '<div class="empty">历史样本不足，暂无比分分布</div>';
-  $('detail').innerHTML = hero + compare + '<div class="split">' + stats + heat + '</div></div>';
+  $('detail').innerHTML =
+    hero +
+    compare +
+    (r.live ? contextPanel(r) : '') +
+    '<div class="split">' +
+    stats +
+    heat +
+    '</div></div>';
   click('reveal', () => {
     reveal = !reveal;
     detail();
@@ -493,7 +533,8 @@ const lineTitle = (o) => (o.line ? '让球 ' + E.signed(o.line) : '胜平负');
 const pickName = (c) =>
   c.r.home + ' vs ' + c.r.away + ' · ' + lineTitle(c.o) + ' / ' + E.labels(c.o.line)[c.i];
 function combos() {
-  const results = E.pairs(day, mode, basis, sort);
+  const eligible = source === 'jc' ? day.filter((r) => currentStatus(r) === '赛前') : day;
+  const results = E.pairs(eligible, mode, basis, sort);
   const src = (c) => (basis === 'base' || !c.o.model ? '市场' : '模型');
   const leg = (c) =>
     '<b>' +
@@ -567,7 +608,10 @@ function combos() {
   $('body').innerHTML =
     controls +
     hint(
-      '共 <b>' +
+      (source === 'jc'
+        ? '当前快照内有 ' + eligible.length + ' 场有效赛前记录。已截止、已完赛及过期场次不参与。'
+        : '') +
+        '共 <b>' +
         results.length.toLocaleString() +
         ' 种</b> 组合。仅计入有完整赔率的玩法。同日赛事可能相关，概率相乘只是一种近似。理论期望 = 联合概率 × 组合赔率 − 1。',
     ) +
@@ -673,7 +717,9 @@ function backtest() {
     page = 0;
     backtest();
   });
+  if (source === 'jc') $('body').insertAdjacentHTML('beforeend', reviewPanel(scope));
   if (!m) {
+    if (source === 'jc') return;
     $('body').insertAdjacentHTML(
       'beforeend',
       empty(
@@ -767,7 +813,9 @@ function backtest() {
           '</b>。' +
           (source === 'epl'
             ? '价格取自 Football-Data 英超平均赔率，无法验证中国体彩实际返奖。'
-            : '价格来自导入文件，请确认采集时间。') +
+            : source === 'jc'
+              ? '仅使用截止前实存的竞彩快照。'
+              : '价格来自导入文件，请确认采集时间。') +
           ' 所有收益率仅为历史模拟。',
         m.loss > t.loss,
       ) +
@@ -863,15 +911,17 @@ function manage() {
     rows.at(-1).date +
     '</p><p class="mt">' +
     {
-      sample:
-        '4 场虚构比赛，展示部分玩法未开售时的计算方式。所有队名、时间和赔率均为示例。',
+      jc: '竞彩足球赛程、过关赔率、截止时间和赛果来自 <a href="https://trade.500.com/jczq/" target="_blank" rel="noreferrer">500 彩票网</a> 的第三方公开页面，非官方接口。赛前战绩及单一国际报价来自 ESPN。按联赛、主客队 ID 和开球时刻匹配，未匹配时保留原始数据。数据可能延迟，请以官方公告为准。',
+      sample: '4 场虚构比赛，展示部分玩法未开售时的计算方式。所有队名、时间和赔率均为示例。',
       custom:
         '由你导入的 CSV。请确保同一支球队名称一致，日期为同一时区，且赔率在赛前已公开。刷新后需要重新导入，建议保留文件。',
-      epl: '来自 <a href="https://www.football-data.co.uk/englandm.php" target="_blank" rel="noreferrer">Football-Data.co.uk</a> 英格兰顶级联赛 E0，2019/20 至 2025/26 共 7 个赛季。比赛时间为英国当地时间，比分取 FTHG / FTAG，赔率取 AvgH / AvgD / AvgA，无体彩让球数据。',
+      epl: '来自 <a href="https://www.football-data.co.uk/englandm.php" target="_blank" rel="noreferrer">Football-Data.co.uk</a> 英格兰顶级联赛 E0，包含 2019/20 至 2025/26 七个完整赛季，联网同步版可追加当季已完赛记录。比赛时间为英国当地时间，比分取 FTHG / FTAG，赔率取 AvgH / AvgD / AvgA，无体彩让球数据。',
     }[source] +
     '</p><div class="mt">' +
     hint(
-      '这是离线研究版，不自动更新赛程。切换数据集不会合并历史记录。要分析新赛程，请将同一联赛的历史比分与新比赛放入同一个 CSV 文件。',
+      source === 'jc'
+        ? '当前页展示生成时的快照。运行同步服务可定时更新，重新载入页面查看。CSV 只含场次、赔率和比分，不含已保存的预测与实际开球日。'
+        : '这是离线研究版，不自动更新赛程。切换数据集不会合并历史记录。要分析新赛程，请将同一联赛的历史比分与新比赛放入同一个 CSV 文件。',
     ) +
     '</div></div>' +
     '<div class="card pad mt"><h2>方法与限制</h2><details open><summary>市场概率与模型概率如何得到？</summary><p>市场基准取三项赔率的倒数再归一化。模型先计算带主场优势的 Elo 评分，再结合按每场 0.95 衰减的近期进失球和联赛均值，估计两队进球率。以独立泊松分布生成 0–24 球的比分矩阵，按净胜球加主队让球数汇总。未使用任何赔率训练模型。</p></details>' +

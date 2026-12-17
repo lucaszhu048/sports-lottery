@@ -246,6 +246,7 @@ const Engine = (() => {
         const tops = batch
           .map((r) => choices(r, mode, key).sort((a, b) => b.v - a.v)[0])
           .sort((a, b) => b.v - a.v);
+        if (batch[0].live && new Set(batch.map((r) => r.live.quoteAt)).size !== 1) continue;
         records.push(pair(tops[0], tops[1]));
       }
       const n = records.length;
