@@ -98,3 +98,13 @@ node --test tests/engine.test.js
 - `web/app.js`、`web/theme.css`、`web/index.html` 组成浏览器界面。
 - `report.js` 输出 `dist/backtest.md` 赛季报告。
 - `tests/` 包含概率、日期隔离、赔率校验、组合、历史回归和浏览器流程测试。
+
+## Cloudflare 私人站点
+
+私人站点分开部署程序与数据。Worker 在 Cloudflare Access 验证后核对 `OWNER_EMAIL`，仅向匹配的邮箱返回页面。所有响应禁用共享缓存。关闭 Access、缺少邮箱或身份校验失败时，程序返回 403。登录后若 KV 中还没有快照，返回 503。
+
+- 在项目根目录使用 Node.js 22 或更高版本。可用 `npx wrangler@4.175.0 deploy --dry-run` 检查构建。部署前请在自己的账号下确认 Worker 名称可用，避免覆盖已有项目。首次部署后配置名为 `SNAPSHOT` 的私有 KV 绑定和 `OWNER_EMAIL` 运行时密钥。后续部署按同名绑定继承 KV。
+- 在 Workers & Pages 中选择这个 Worker，进入 Access 并保护所有流量。登录策略限定本人邮箱或 Cloudflare 账号，程序会再次核对邮箱。保持预览地址关闭，避免使用静态资源路由。可参考 [Workers 登录保护](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)。
+- 在 Settings → Build 中连接 GitHub，只授权当前仓库，生产分支选 `main`，根目录用仓库根目录。构建命令可留空，部署命令为 `npx wrangler@4.175.0 deploy`。关闭非生产分支构建。不要让未受信任的分支和拉取请求访问生产绑定。参见 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)。
+- `cloudflare/build.mjs` 只打包 `web/` 下的界面和浏览器算法。GitHub 构建不需要赛程、图片缓存、数据库或个人账号配置。采集器代码需在运行采集的环境单独更新。
+- 采集端默认关闭上传。确认已配置登录保护后，可在本地 `data/cloudflare.json` 中配置 `account_id`、`namespace_id`、`hostname` 和 `wrangler` 四个字段，分别填目标账号 ID、对应 KV 的 ID、该 Worker 的完整 workers.dev 主机名及已授权的 Wrangler 可执行文件路径。凭据由 Wrangler 管理。每次成功采集后先验证匿名请求转到 Access，再更新 KV 的 `snapshot.v1`，上传结果见 `data/cloudflare-status.txt`。采集器停机或休眠时，站点仍提供最后一次成功上传的数据。

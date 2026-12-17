@@ -15,6 +15,7 @@ from time import sleep
 from urllib.request import urlopen
 
 import build
+from cloudflare.publish import sync_if_enabled
 from feeds import archive, brief, football, lottery
 
 DATA, DIST = build.DATA, build.DIST
@@ -193,15 +194,13 @@ def update(history_days, include_brief=False):
         if content:
             (DATA / "brief.txt").write_text(feed["updated"] + "\n" + content, encoding="utf-8")
             feed["brief"] = content
-    build.render(
-        {
-            "jc": csv,
-            "epl": history,
-            "sample": (build.ROOT / "samples/fixtures.csv").read_text(encoding="utf-8"),
-        },
-        TARGET,
-        feed,
-    )
+    contents = {
+        "jc": csv,
+        "epl": history,
+        "sample": (build.ROOT / "samples/fixtures.csv").read_text(encoding="utf-8"),
+    }
+    build.render(contents, TARGET, feed)
+    sync_if_enabled(contents, feed)
     m = list(feed["matches"].values())
     print(
         feed["updated"],

@@ -1,0 +1,19 @@
+{
+  "name": "pitch-lab-private",
+  "main": "cloudflare/entry.mjs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "observability": {
+    "enabled": false
+  },
+  "kv_namespaces": [
+    {
+      "binding": "SNAPSHOT"
+    }
+  ],
+  "build": {
+    "command": "node cloudflare/build.mjs"
+  }
+}
