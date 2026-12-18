@@ -129,7 +129,8 @@ let source = datasets.jc ? 'jc' : datasets.epl ? 'epl' : 'sample',
 let mode = 'all',
   basis = 'auto',
   sort = 'prob',
-  page = 0,
+  comboPage = 0,
+  reviewPage = 0,
   season = 'all',
   testMode = 'normal',
   query = '';
@@ -140,6 +141,7 @@ function load(key) {
     key === 'jc' ? restoreForecasts(E.parse(datasets.jc), feed) : E.run(datasets[key]);
   const openDay = key === 'jc' ? data.rows.find((r) => currentStatus(r) === '赛前')?.date : null;
   chooseDay(openDay || [...data.days.keys()].at(-1));
+  reviewPage = 0;
   season = 'all';
   mode = 'all';
   basis = 'auto';
@@ -149,7 +151,7 @@ function load(key) {
 function chooseDay(d) {
   date = d;
   day = data.days.get(d);
-  page = 0;
+  comboPage = 0;
   query = '';
   savedOnly = false;
   expanded = false;
@@ -160,9 +162,10 @@ function chooseDay(d) {
   choose(day.indexOf(initial || upcoming[0] || day[0]));
 }
 function choose(i) {
+  if (selected === day[i]) return;
   selected = day[i];
   grid = false;
-  line = selected.normal ? 0 : selected.line;
+  line = selected.normal ? 0 : selected.hand ? selected.line : 0;
   reveal = false;
 }
 let phaseKey;
@@ -172,7 +175,8 @@ let panel = 'forecast',
   grid = false;
 const saved = new Set();
 try {
-  for (const key of JSON.parse(localStorage.getItem('match-favorites') || '[]')) saved.add(key);
+  for (const key of JSON.parse(localStorage.getItem('match-favorites') || '[]'))
+    if (typeof key === 'string') saved.add(key);
 } catch {
   /* Storage can be unavailable in private browsing. */
 }
@@ -227,7 +231,30 @@ function render() {
       : '') +
     '<div id="body"></div>';
   click('refreshFeed', () => {
-    if (!datasets.custom || confirm('重新载入将清除本次导入的数据，继续吗？')) location.reload();
+    if (datasets.custom && !confirm('重新载入将清除本次导入的数据，继续吗？')) return;
+    // Save just this public view for one reload. Never serialize imported rows.
+    try {
+      const view = {
+        section,
+        date,
+        match: matchKey(selected),
+        panel,
+        line,
+        grid,
+        savedOnly,
+        mode,
+        basis,
+        sort,
+        comboPage,
+        season,
+        testMode,
+        reviewPage,
+      };
+      history.replaceState({ ...history.state, pitchReload: view }, '');
+    } catch {
+      /* Reload also works when history storage is restricted. */
+    }
+    location.reload();
   });
   ctrl('dataset', (key) => {
     load(key);
@@ -238,7 +265,9 @@ function render() {
   phaseKey = statusSignature();
   const setDay = (d) => {
     const active = document.activeElement.id;
+    const keepOpen = expanded;
     chooseDay(d);
+    expanded = keepOpen;
     render();
     if (active === 'earlier' || active === 'later') {
       ($(active).disabled ? $('date') : $(active)).focus({ preventScroll: true });
@@ -253,7 +282,6 @@ $('nav').onclick = (e) => {
   const target = e.target.closest('[data-nav]');
   if (target) {
     section = +target.dataset.nav;
-    page = 0;
     expanded = false;
     render();
     $('nav').querySelector('[aria-current]').focus({ preventScroll: true });
@@ -290,6 +318,17 @@ function matches() {
   $('search').oninput = (e) => {
     query = e.target.value;
     list();
+    const chosen = $('list').querySelector('.chosen');
+    if (chosen) chosen.scrollIntoView({ block: 'nearest' });
+  };
+  $('search').onkeydown = (e) => {
+    if (e.isComposing || e.key !== 'Enter') return;
+    e.preventDefault();
+    const match = $('list').querySelector('.chosen');
+    if (match) {
+      match.focus({ preventScroll: true });
+      match.click();
+    } else notify('没有匹配的比赛，请调整筛选条件');
   };
   $('list').onclick = (e) => {
     const star = e.target.closest('[data-star]');
@@ -306,9 +345,11 @@ function matches() {
           );
         } catch {}
       list();
-      $('list')
-        .querySelector('[data-star="' + star.dataset.star + '"]')
-        ?.focus({ preventScroll: true });
+      const next =
+        $('list').querySelector('[data-star="' + star.dataset.star + '"]') ||
+        $('list').querySelector('.chosen + .star') ||
+        $('bookmarks');
+      next.focus({ preventScroll: true });
       return;
     }
     const target = e.target.closest('[data-index]');
@@ -326,7 +367,6 @@ function matches() {
     }
   };
   list();
-  detail();
   show(expanded);
 }
 function list() {
@@ -340,6 +380,22 @@ function list() {
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
     );
+  // A filter must never leave another match's forecast next to the results.
+  const changed = visible.length && !visible.some(({ r }) => r === selected);
+  if (changed) choose(visible[0].i);
+  if (!visible.length) {
+    $('detail').innerHTML = empty(
+      '当前筛选没有匹配的比赛。<button id="clearFilters" class="link">清除筛选</button>',
+    );
+    click('clearFilters', () => {
+      query = $('search').value = '';
+      savedOnly = false;
+      $('bookmarks').setAttribute('aria-pressed', 'false');
+      list();
+      if ($('search').offsetWidth) $('search').focus();
+      else $('showList').focus();
+    });
+  } else if (changed || !$('detail').querySelector('.duel')) detail();
   $('list').innerHTML =
     visible
       .map(({ r, i }) => {
@@ -407,13 +463,13 @@ function probabilities(series, labels, r) {
     )
     .join('')}</div>`;
 }
+function availableLines(r) {
+  if (r.live || !r.info.rates) return r.offers.filter((x) => x.odds).map((x) => x.line);
+  return r.line ? [0, r.line] : [0, -1, 1, -2, 2];
+}
 function forecast(r) {
   const o = r.offers.find((x) => x.line === line) || E.offer(r, line, null);
-  const lines = r.live
-    ? r.offers.filter((x) => x.odds).map((x) => x.line)
-    : r.line
-      ? [0, r.line]
-      : [0, -1, 1, -2, 2];
+  const lines = availableLines(r);
   const pick = select(
     'line',
     (lines.length ? lines : [0]).map((n) => [
@@ -533,6 +589,13 @@ function detail() {
         }),
     );
 }
+let toastTimeout;
+function notify(message) {
+  clearTimeout(toastTimeout);
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  toastTimeout = setTimeout(() => ($('toast').hidden = true), 3000);
+}
 function download(name, content, type = 'text/csv;charset=utf-8') {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(
@@ -547,7 +610,7 @@ function csv(values) {
     .map((row) => row.map((v) => '"' + String(v ?? '').replaceAll('"', '""') + '"').join(','))
     .join('\r\n');
 }
-function pagination(n) {
+function pagination(n, page) {
   const pages = Math.ceil(n / 20);
   return pages <= 1
     ? ''
@@ -561,24 +624,43 @@ function pagination(n) {
         (page + 1 === pages ? 'disabled' : '') +
         '>下一页</button></div>';
 }
-function pager(renderPage) {
+function pager(move) {
   for (const [id, dir] of [
     ['prev', -1],
     ['next', 1],
   ])
     click(id, () => {
-      page += dir;
-      renderPage();
-      $('body').scrollIntoView({ block: 'start' });
+      move(dir);
+      // Keep the newly paged results in view, even below a long review summary.
+      const results = $('body').querySelector('.page')?.parentElement;
+      if (results) {
+        results.tabIndex = -1;
+        results.focus({ preventScroll: true });
+        results.scrollIntoView({ block: 'start' });
+      }
     });
 }
 const lineTitle = (o) => (o.line ? '让球 ' + E.signed(o.line) : '胜平负');
 const pickName = (c) =>
   c.r.home + ' vs ' + c.r.away + ' · ' + lineTitle(c.o) + ' / ' + E.labels(c.o.line)[c.i];
+function emptyPairs(eligible) {
+  if (source === 'jc' && isStale()) return '快照过期，请刷新数据后再查看组合。';
+  if (eligible.length < 2)
+    return source === 'jc'
+      ? '当前销售日可用的赛前比赛不足两场，请切换日期或刷新数据。'
+      : '当天不足两场比赛，请切换日期或数据集。';
+  const priced = eligible.filter((r) =>
+    r.offers.some((o) => o.odds && (mode === 'all' || (mode === 'hand') === !!o.line)),
+  );
+  if (basis === 'model' && priced.length >= 2)
+    return '该玩法有模型预测的场次不足两场，可切换到「优先模型，缺失用市场」。';
+  return '该玩法有完整赔率的场次不足两场，请切换玩法或日期。';
+}
 function combos() {
+  const signature = statusSignature();
   const eligible = source === 'jc' ? day.filter((r) => currentStatus(r) === '赛前') : day;
   const results = E.pairs(eligible, mode, basis, sort);
-  page = Math.min(page, Math.max(0, Math.ceil(results.length / 20) - 1));
+  comboPage = Math.min(comboPage, Math.max(0, Math.ceil(results.length / 20) - 1));
   const src = (c) => (basis === 'base' || !c.o.model ? '市场' : '模型');
   const leg = (c) =>
     '<b class="pairTeams">' +
@@ -631,11 +713,11 @@ function combos() {
     (results.length ? btn('export', '导出组合') : '') +
     '</div>';
   const view = results
-    .slice(page * 20, page * 20 + 20)
+    .slice(comboPage * 20, comboPage * 20 + 20)
     .map(
       (x, i) =>
         '<tr><td>' +
-        (page * 20 + i + 1) +
+        (comboPage * 20 + i + 1) +
         '</td><td>' +
         leg(x.left) +
         '</td><td>' +
@@ -662,26 +744,35 @@ function combos() {
     '<div class="card mt pairs">' +
     (view
       ? table(['排名', '第一场', '第二场', '联合概率', '组合赔率', '平衡概率', '理论期望'], view)
-      : empty('没有满足条件的组合，请检查场次数量、赔率和所选概率来源。')) +
-    pagination(results.length) +
+      : empty(emptyPairs(eligible))) +
+    pagination(results.length, comboPage) +
     '</div><p class="sub mt">仅计入赔率完整的玩法。理论期望 = 联合概率 × 组合赔率 − 1。</p>';
   ctrl('mode', (v) => {
     mode = v;
-    page = 0;
+    comboPage = 0;
     combos();
   });
   ctrl('basis', (v) => {
     basis = v;
-    page = 0;
+    comboPage = 0;
     combos();
   });
   ctrl('sort', (v) => {
     sort = v;
-    page = 0;
+    comboPage = 0;
     combos();
   });
-  pager(combos);
-  click('export', () =>
+  pager((step) => {
+    comboPage += step;
+    combos();
+  });
+  click('export', () => {
+    // The sales cutoff can pass between the last timer tick and this click.
+    if (source === 'jc' && signature !== statusSignature()) {
+      checkStatus();
+      notify('比赛状态已变化，请核对最新组合后再导出');
+      return;
+    }
     download(
       date + '-组合.csv',
       csv([
@@ -712,8 +803,8 @@ function combos() {
           x.ev,
         ]),
       ]),
-    ),
-  );
+    );
+  });
 }
 function seasonOf(r) {
   return source === 'epl' ? r.code.slice(0, 4) : r.date.slice(0, 4);
@@ -734,6 +825,7 @@ function renderBacktest() {
   const b = E.backtest(scope, testMode),
     m = b.model.single,
     t = b.base.single;
+  reviewPage = Math.min(reviewPage, Math.max(0, Math.ceil(b.items.length / 20) - 1));
   const controls =
     '<div class="controls">' +
     select(
@@ -764,15 +856,16 @@ function renderBacktest() {
   $('body').innerHTML = controls;
   ctrl('season', (v) => {
     season = v;
-    page = 0;
+    reviewPage = 0;
     backtest();
   });
   ctrl('testMode', (v) => {
     testMode = v;
-    page = 0;
+    reviewPage = 0;
     backtest();
   });
-  if (source === 'jc') $('body').insertAdjacentHTML('beforeend', reviewPanel(scope));
+  if (source === 'jc')
+    $('body').insertAdjacentHTML('beforeend', reviewPanel(scope, b.items.length));
   if (!m) {
     if (source === 'jc') return;
     $('body').insertAdjacentHTML(
@@ -830,7 +923,7 @@ function renderBacktest() {
     .join('');
   const recent = [...b.items]
     .reverse()
-    .slice(page * 20, page * 20 + 20)
+    .slice(reviewPage * 20, reviewPage * 20 + 20)
     .map(
       (x) =>
         '<tr><td>' +
@@ -888,7 +981,7 @@ function renderBacktest() {
         ['日期', '对阵与赛果', '玩法', '模型 · 胜 / 平 / 负', '市场 · 胜 / 平 / 负', '实际结果'],
         recent,
       ) +
-      pagination(m.n) +
+      pagination(m.n, reviewPage) +
       '</section>',
   );
   click('export', () =>
@@ -947,7 +1040,10 @@ function renderBacktest() {
       ]),
     ),
   );
-  pager(backtest);
+  pager((step) => {
+    reviewPage += step;
+    backtest();
+  });
 }
 function manage() {
   const rows = data.rows;
@@ -1047,28 +1143,32 @@ function formMarkup() {
     '<div class="between mt"><span id="entryStatus" role="status" class="sub">空白玩法请整组留空</span><button type="submit" class="btn">添加到下方表格</button></div></form></details>'
   );
 }
-function setupEntry() {
+function setupEntry(onAdded) {
   const form = $('game'),
     fields = form.elements;
   fields.namedItem('date').value = date;
+  let baseline = new FormData(form);
+  const changed = () => E.fields.some((k) => fields.namedItem(k).value !== baseline.get(k));
   form.onsubmit = (e) => {
     e.preventDefault();
     const row = E.fields.map((k) => fields.namedItem(k).value.trim());
-    const newText = $('csv').value.trim() + '\n' + csv([row]);
+    const newText = ($('csv').value.trim() || E.fields.join(',')) + '\n' + csv([row]);
     try {
       const count = E.parse(newText).length;
       $('csv').value = newText;
       $('csv').scrollTop = $('csv').scrollHeight;
       $('entryStatus').textContent = '已添加，共 ' + count + ' 场';
-      $('error').textContent = '';
+      onAdded();
       E.fields.slice(3).forEach((k) => (fields.namedItem(k).value = ''));
+      baseline = new FormData(form);
+      fields.namedItem('code').focus();
     } catch (err) {
       $('entryStatus').textContent = err.message;
     }
   };
+  return changed;
 }
 
-let imageURL;
 function importDialog() {
   const dialog = $('dialog');
   dialog.innerHTML =
@@ -1088,71 +1188,179 @@ function importDialog() {
     '<div class="between mt"><strong>CSV 数据</strong><button class="btn" id="append">载入当前数据集</button></div><textarea class="mt" id="csv" wrap="off" aria-label="CSV 数据" spellcheck="false"></textarea>' +
     '<p class="sub">前六列为日期、时间、联赛、编号、主队、客队。h / d / a 为普通胜平负赔率，line 为主队让球数，rh / rd / ra 为让球赔率，hg / ag 为主客进球。未开售的玩法整组三列留空，未完赛的比分留空。</p><div id="error" role="alert"></div>' +
     '<div class="between"><small>仅在本次页面会话中保留</small><button class="primary" id="apply">校验并分析</button></div>';
-  $('csv').value = datasets.custom || E.fields.join(',') + '\n';
-  setupEntry();
-  click('append', () => {
-    if ($('csv').value.trim() !== E.fields.join(',') && !confirm('用当前数据集替换编辑区内容？'))
+  const initial = datasets.custom || E.fields.join(',') + '\n';
+  const editor = $('csv');
+  editor.value = initial;
+  const original = editor.value; // textareas normalize CRLF
+  let reading = false;
+  let readError = '';
+  const report = (message) => {
+    $('error').textContent = message;
+    if (message) $('error').scrollIntoView({ block: 'nearest' });
+  };
+  const edited = () => {
+    readError = '';
+    report('');
+  };
+  editor.oninput = edited;
+  const hasEntry = setupEntry(edited);
+  const dirty = () => hasEntry() || editor.value !== original;
+  const discard = () => !dirty() || confirm('尚有未保存的录入，确定放弃并关闭？');
+  const beforeUnload = (event) => {
+    if (!dialog.open || !dirty()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  window.addEventListener('beforeunload', beforeUnload);
+  let readId = 0;
+  let imageURL;
+  const replaceCSV = (text) => {
+    if (
+      editor.value !== original &&
+      editor.value.trim() &&
+      !confirm('确定替换编辑区中未保存的 CSV 内容？')
+    )
       return;
-    $('csv').value = datasets[source];
-    $('csv').scrollTop = $('csv').scrollHeight;
-  });
+    editor.value = text;
+    editor.scrollTop = editor.scrollHeight;
+    edited();
+  };
+  click('append', () => replaceCSV(datasets[source]));
   click('template', () => download('竞彩模板.csv', datasets.sample));
-  click('close', () => dialog.close());
+  click('close', () => {
+    if (discard()) dialog.close();
+  });
+  dialog.oncancel = (e) => {
+    if (!discard()) e.preventDefault();
+  };
   $('file').onchange = async (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > 5e6) {
-      $('error').textContent = '文件大小应小于 5 MB';
-      return;
-    }
+    const id = ++readId;
+    const active = () => dialog.open && editor.isConnected && id === readId;
+    const loading = (flag) => {
+      reading = flag;
+      $('apply').disabled =
+        $('append').disabled =
+        $('game').querySelector('button').disabled =
+          flag;
+    };
+    loading(true);
     try {
-      $('csv').value = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-      $('error').textContent = '';
+      if (file.size > 5e6) {
+        readError = '文件大小不能超过 5 MB。';
+        return;
+      }
+      const bytes = await file.arrayBuffer();
+      if (!active()) return;
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      if (!text.trim()) {
+        readError = '文件是空的，请选择包含比赛记录的 CSV。';
+        return;
+      }
+      replaceCSV(text);
     } catch {
-      $('error').textContent = '文件读取失败，请另存为 UTF-8 编码的 CSV。';
+      if (active()) readError = '文件读取失败，请另存为 UTF-8 编码的 CSV。';
+    } finally {
+      if (active()) {
+        loading(false);
+        if (readError) report(readError + ' 编辑区未被替换，可重新选择文件或手动编辑。');
+      }
     }
   };
   $('image').onchange = (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
     if (imageURL) URL.revokeObjectURL(imageURL);
     imageURL = URL.createObjectURL(file);
-    $('reference').src = imageURL;
-    $('reference').hidden = false;
+    const reference = $('reference');
+    reference.onerror = () => {
+      if (!reference.isConnected) return;
+      reference.hidden = true;
+      report('截图无法显示，请选择有效的 PNG、JPEG 或 WebP 图片。');
+    };
+    report(readError);
+    reference.src = imageURL;
+    reference.hidden = false;
   };
-  dialog.onclose = () => {
+  dialog.addEventListener('close', function cleanup() {
+    if (dialog.open && editor.isConnected) return;
+    dialog.removeEventListener('close', cleanup);
+    window.removeEventListener('beforeunload', beforeUnload);
     if (imageURL) URL.revokeObjectURL(imageURL);
-    imageURL = null;
-    dialog.innerHTML = '';
-  };
+    if (editor.isConnected) dialog.innerHTML = '';
+    checkStatus();
+  });
   click('apply', () => {
-    if (E.fields.slice(3).some((k) => $('game').elements.namedItem(k).value.trim())) {
+    if (reading) return;
+    if (readError) {
+      report(readError + ' 请重新选择文件或手动编辑后再分析。');
+      return;
+    }
+    if (hasEntry()) {
+      $('entry').open = true;
       $('error').textContent = '仍有未添加的比赛，请先点击「添加到下方表格」。';
+      $('entryStatus').textContent = $('error').textContent;
+      $('entryStatus').scrollIntoView({ block: 'center' });
       return;
     }
     const text = $('csv').value;
     try {
       cache.custom = E.run(text);
     } catch (e) {
-      $('error').textContent = e.message;
+      report(e.message);
       return;
     }
     datasets.custom = text;
     load('custom');
+    const imported = new Set(data.rows.map(matchKey));
+    for (const key of saved)
+      if (key.startsWith('["custom",') && !imported.has(key)) saved.delete(key);
     section = 0;
     dialog.close();
     render();
     $('nav').querySelector('[aria-current]').focus({ preventScroll: true });
     window.scrollTo(0, 0);
-    $('toast').textContent = '已导入 ' + data.rows.length + ' 场比赛';
-    $('toast').hidden = false;
-    setTimeout(() => ($('toast').hidden = true), 2600);
+    notify('已导入 ' + data.rows.length + ' 场比赛');
   });
   dialog.showModal();
 }
 $('import').innerHTML = icon('up') + '<span>导入数据</span>';
 click('import', importDialog);
+function restoreRefresh() {
+  if (source !== 'jc') return;
+  const state = history.state;
+  const view = state?.pitchReload;
+  if (!view) return;
+  try {
+    delete state.pitchReload;
+    history.replaceState(state, '');
+  } catch {
+    return;
+  }
+  if (Number.isInteger(view.section) && pages[view.section]) section = view.section;
+  if (['normal', 'hand'].includes(view.testMode)) testMode = view.testMode;
+  if (data.rows.some((r) => seasonOf(r) === view.season)) season = view.season;
+  const validPage = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
+  reviewPage = validPage(view.reviewPage);
+  if (!data.days.has(view.date)) return;
+  chooseDay(view.date);
+  if (['all', 'hand', 'normal'].includes(view.mode)) mode = view.mode;
+  if (['base', 'model', 'auto'].includes(view.basis)) basis = view.basis;
+  if (['prob', 'ev', 'odds'].includes(view.sort)) sort = view.sort;
+  comboPage = validPage(view.comboPage);
+  savedOnly = view.savedOnly === true;
+  const i = day.findIndex((r) => matchKey(r) === view.match);
+  if (i < 0) return;
+  choose(i);
+  if (['forecast', 'form', 'news', 'odds'].includes(view.panel)) panel = view.panel;
+  if (availableLines(selected).includes(view.line)) line = view.line;
+  grid = view.grid === true;
+}
 load(source);
+restoreRefresh();
 render();
 
 // A tab may stay open across the sales deadline or past snapshot expiry.
@@ -1166,14 +1374,22 @@ function checkStatus() {
   if (key === phaseKey) return;
   phaseKey = key;
   const sync = document.querySelector('.sync');
-  if (isStale() && sync) {
-    sync.classList.add('old');
-    sync.querySelector('span').textContent = '快照过期';
+  if (sync) {
+    const old = isStale();
+    sync.classList.toggle('old', old);
+    sync.querySelector('span').textContent = old
+      ? '快照过期'
+      : timeStamp(feed.updated).slice(-5) + ' 更新';
   }
   if ($('phase')) $('phase').textContent = currentStatus(selected);
-  if (section === 1) combos();
+  if (section === 1) {
+    const { id } = document.activeElement;
+    combos();
+    if (id) $(id)?.focus({ preventScroll: true });
+  }
 }
 if (feed) {
   setInterval(checkStatus, 30000);
   document.addEventListener('visibilitychange', checkStatus);
+  window.addEventListener('pageshow', checkStatus);
 }

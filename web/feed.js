@@ -21,7 +21,8 @@ function currentStatus(r) {
   const m = r.live;
   if (m.status === 'done') return '已完赛';
   if (m.status === 'closed' || Date.now() >= Date.parse(m.end)) return '已截止';
-  if (Date.now() - Date.parse(m.checked) > 90 * 60000 || m.checked !== feed.updated) return '待更新';
+  if (Date.now() - Date.parse(m.checked) > 90 * 60000 || m.checked !== feed.updated)
+    return '待更新';
   return '赛前';
 }
 
@@ -110,9 +111,8 @@ function contextPanel(r, panel) {
      : empty('无完整国际三项报价')
  }</section></div>`;
 }
-function reviewPanel(scope) {
+function reviewPanel(scope, assessedCount) {
   const finished = scope.filter((r) => r.done).reverse();
-  const assessed = finished.filter((r) => r.live.quoteAt && r.info.rates);
   const body = finished
     .map((r) => {
       const o = r.offers.find((o) => o.odds && !!o.line === (testMode === 'hand'));
@@ -138,8 +138,8 @@ function reviewPanel(scope) {
   return (
     '<section class="card mt"><div class="pad"><h2>竞彩赛后复盘</h2><p class="sub">已完赛 ' +
     finished.length +
-    ' 场，有赛前模型记录 ' +
-    assessed.length +
+    ' 场，当前玩法有赛前模型记录 ' +
+    assessedCount +
     ' 场。赛后补录只展示比分。二场复盘要求两场在同一次采集时均未截止。</p></div>' +
     (body
       ? table(['销售日与场次', '赛果', '最后赛前采集', '模型 · 胜 / 平 / 负', '状态'], body)
@@ -183,7 +183,8 @@ function dailyReport(rows) {
       }
       const ref = m.extra.reference;
       if (ref) report.push('国际对照 ' + ref.provider + ' ' + formatPrices(ref.latest));
-      for (const item of m.extra.news || []) report.push(item.at + ' ' + item.title + ' ' + item.url);
+      for (const item of m.extra.news || [])
+        report.push(item.at + ' ' + item.title + ' ' + item.url);
     }
   }
   return report.join('\n');

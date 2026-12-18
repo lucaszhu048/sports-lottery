@@ -40,12 +40,13 @@ python sync.py --serve
 ```sh
 python -m unittest discover -s tests
 python build.py
-node --test tests/engine.test.js
+node --test tests/engine.test.js tests/cloudflare.test.mjs
 python tests/browser.py
 python tests/live_browser.py
+python tests/interactions.py
 ```
 
-最后两项需要 Playwright 与 Chromium，最后一项还要求本机 3000 端口已完成首次同步，且有英超历史数据。简报单元测试采用模拟响应，不需要密钥或付费。
+最后三项默认使用 Playwright 与 Chromium。后两项要求本机 3000 端口已完成首次同步，且有英超历史数据。`tests/interactions.py` 检查筛选、翻页、导入草稿、刷新和过期导出。安装相应浏览器后可设置 `BROWSER=firefox` 或 `BROWSER=webkit` 运行这组交互测试。简报单元测试采用模拟响应，不需要密钥或付费。
 
 ## 离线回放与手动导入
 
