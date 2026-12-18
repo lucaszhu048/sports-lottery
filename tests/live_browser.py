@@ -14,6 +14,11 @@ def exercise(browser, width):
     c = p.locator
     assert c("#dataset").input_value() == "jc"
     assert c(".match").count() > 0
+    assert p.evaluate("""() => {
+        const upcoming = day.filter(r => currentStatus(r) === '赛前');
+        const predicted = upcoming.filter(r => r.offers.some(o => o.odds && o.model));
+        return selected === (predicted[0] || upcoming[0] || day[0]);
+    }""")
     if c("#showList").is_visible():
         c("#showList").click()
     c(".star").first.click()
@@ -72,6 +77,18 @@ def exercise(browser, width):
             for val in c("#line option").all():
                 c("#line").select_option(val.get_attribute("value"))
                 assert c("#detail .barGroup").count() == 3
+                assert p.evaluate("""() => {
+                    const offer = selected.offers.find(o => o.line === line);
+                    const values = offer.model || offer.base;
+                    const groups = [...document.querySelectorAll('.barGroup')];
+                    return groups.every((group, i) =>
+                        group.querySelector('strong').textContent === pct(values[i]) &&
+                        parseFloat(group.querySelector('circle:last-child')
+                            .getAttribute('stroke-dasharray')) === values[i] * 100
+                    ) && document.querySelector('.prediction h2').textContent.includes(
+                        offer.model ? '模型估算' : '赔率换算'
+                    );
+                }""")
     p.evaluate("Date.now = () => Date.parse(feed.updated) + 91*60000; checkStatus()")
     assert "快照过期" in c(".sync").text_content()
     c('[data-nav="1"]').click()

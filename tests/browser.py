@@ -85,6 +85,37 @@ def exercise(browser, url, width):
     print(f"{width}px OK")
 
 
+def check_layout(browser, url):
+    page = browser.new_page(reduced_motion="reduce")
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.goto(url)
+    page.locator("#dataset").select_option("sample")
+    for scheme in ("dark", "light"):
+        page.emulate_media(color_scheme=scheme)
+        expected = "rgb(28, 28, 30)" if scheme == "dark" else "rgb(255, 255, 255)"
+        assert page.locator(".prediction").evaluate("el => getComputedStyle(el).backgroundColor") == expected
+        for width in (320, 390, 768, 900, 901, 1024, 1440):
+            page.set_viewport_size({"width": width, "height": 850})
+            for size in (16, 32):
+                page.evaluate("size => document.documentElement.style.fontSize = size + 'px'", size)
+                for i in (0, 1, 2, 3):
+                    page.locator(f'[data-nav="{i}"]').click()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
+                        scheme, width, size, i
+                    )
+                    if width <= 900:
+                        assert page.evaluate("""() => [...document.querySelectorAll(
+                            'button,summary,select,input[type=search]'
+                        )].every(el => !el.offsetWidth || (el.offsetHeight >= 44 && el.offsetWidth >= 44))
+                        """), (scheme, width, size, i)
+            page.evaluate("document.documentElement.style.fontSize = ''")
+            page.locator('[data-nav="0"]').click()
+    assert not errors, errors
+    page.close()
+    print("Light, dark, layout and touch targets OK")
+
+
 if __name__ == "__main__":
     handler = partial(SimpleHTTPRequestHandler, directory=str(Path("dist").resolve()))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
@@ -94,5 +125,6 @@ if __name__ == "__main__":
         )
         for w in (1440, 390):
             exercise(browser, f"http://127.0.0.1:{server.server_port}/football.html", w)
+        check_layout(browser, f"http://127.0.0.1:{server.server_port}/football.html")
         browser.close()
         server.shutdown()
