@@ -30,7 +30,8 @@ const Engine = (() => {
   }
   function parse(text) {
     const lines = text.trim().split(/\r?\n/);
-    if (readLine(lines[0]).join(',') !== fields.join(',')) throw Error('表头不符，请按模板填写 15 列');
+    if (readLine(lines[0]).join(',') !== fields.join(','))
+      throw Error('表头不符，请按模板填写 15 列');
     const seen = new Set(),
       ids = new Set(),
       rows = [],
@@ -48,7 +49,10 @@ const Engine = (() => {
         )
           throw Error('日期无效');
         if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(r.time)) throw Error('时间应为 HH:mm');
-        if (cells.slice(2, 6).some((v) => !v || v.length > 50 || /^[=+@-]/.test(v)) || r.home === r.away)
+        if (
+          cells.slice(2, 6).some((v) => !v || v.length > 50 || /^[=+@-]/.test(v)) ||
+          r.home === r.away
+        )
           throw Error('请检查联赛、编号及主客队名');
         const key = JSON.stringify([r.date, r.home, r.away]),
           id = r.date + '|' + r.code;
@@ -63,7 +67,8 @@ const Engine = (() => {
         };
         r.normal = odds(cells.slice(6, 9));
         r.hand = odds(cells.slice(10, 13));
-        if (r.line && !/^[+-]?[1-9]$/.test(r.line)) throw Error('主队让球须为非零整数，范围 -9 到 +9');
+        if (r.line && !/^[+-]?[1-9]$/.test(r.line))
+          throw Error('主队让球须为非零整数，范围 -9 到 +9');
         r.line = Number(r.line);
         if (r.hand && !r.line) throw Error('缺少主队让球数');
         r.done = !!(r.hg || r.ag);
@@ -122,6 +127,111 @@ const Engine = (() => {
     const base = odds ? market(odds) : null;
     return { line, odds, model, base, actual: row.done ? result(row.hg - row.ag + line) : null };
   }
+  // Version the raw model and experimental formulas together. Never refit a past quote.
+  const version = '0.3.0';
+  const minTraining = 300;
+  const calibrate = (p, alpha) => normalize(p.map((v) => v ** alpha));
+  function fitPower(past) {
+    if (past.length < minTraining) return null;
+    let best = { alpha: 1, loss: Infinity };
+    for (let i = 10; i <= 40; i++) {
+      const alpha = i / 20;
+      let loss = 0;
+      for (const { model, actual } of past)
+        loss -= Math.log(Math.max(1e-15, calibrate(model, alpha)[actual]));
+      if (loss < best.loss) best = { alpha, loss };
+    }
+    return { alpha: best.alpha, n: past.length };
+  }
+  function compare(o, fit) {
+    if (o.model && o.base) {
+      o.blend = o.base.map((v, i) => 0.8 * v + 0.2 * o.model[i]);
+      if (fit) {
+        o.fit = fit;
+        o.calibrated = calibrate(o.model, fit.alpha);
+      }
+    }
+    return o;
+  }
+
+  // Run this on the whole chronological EPL dataset before applying a season filter.
+  function epl(csv) {
+    const data = run(csv),
+      seasons = new Map(),
+      past = [];
+    for (const r of data.rows) {
+      const season = r.code.slice(0, 4);
+      if (!seasons.has(season)) seasons.set(season, []);
+      seasons.get(season).push(r.offers[0]);
+    }
+    let completed = 0;
+    for (const current of seasons.values()) {
+      const fit = completed >= 3 ? fitPower(past) : null;
+      for (const o of current) compare(o, fit);
+      past.push(...current.filter((o) => o.model && o.base && o.actual !== null));
+      completed++;
+    }
+    return data;
+  }
+
+  function freeze(rows, settled) {
+    const key = (r, line) => JSON.stringify([r.league, Boolean(line)]);
+    const groups = new Map(),
+      fits = new Map();
+    for (const r of settled) {
+      if (!r.done || r.live.prediction?.version !== version || !r.live.quoteAt) continue;
+      for (const o of r.offers) {
+        if (!o.base || !o.model) continue;
+        const k = key(r, o.line);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(o);
+      }
+    }
+    return rows.map((r) => {
+      const offers = [];
+      for (const [line, odds] of [
+        [0, r.normal],
+        [r.line, r.hand],
+      ]) {
+        if (!odds) continue;
+        const k = key(r, line);
+        if (!fits.has(k)) fits.set(k, fitPower(groups.get(k) || []));
+        const o = offer({ info: r.info || {} }, line, odds);
+        offers.push(compare(o, fits.get(k)));
+      }
+      return { version, offers };
+    });
+  }
+
+  function restore(rows, snapshot) {
+    for (const r of rows) {
+      const m = snapshot.matches[r.date + '|' + r.code];
+      r.live = m;
+      r.info = m.quoteAt && m.info ? m.info : { elo: [1500, 1500], games: [0, 0] };
+      r.offers = [];
+      const markets = [[0, r.normal]];
+      if (r.line && r.hand) markets.push([r.line, r.hand]);
+      for (const [line, odds] of markets) {
+        const saved = m.quoteAt && m.prediction;
+        if (!saved || !odds) {
+          // Legacy snapshots store only rates. No retrospective experimental outputs.
+          r.offers.push(offer(r, line, odds));
+          continue;
+        }
+        const o = saved.offers.find((x) => x.line === line);
+        if (!o || !odds.every((price, i) => o.odds[i] === price))
+          throw Error('赛前存档与赔率不一致');
+        r.offers.push({ ...o, actual: r.done ? result(r.hg - r.ag + line) : null });
+      }
+    }
+    rows.sort((a, b) => a.live.kickoff.localeCompare(b.live.kickoff));
+    const days = new Map();
+    for (const r of rows) {
+      if (!days.has(r.date)) days.set(r.date, []);
+      days.get(r.date).push(r);
+    }
+    return { rows, days };
+  }
   function run(csv) {
     const days = new Map(),
       leagues = new Map(),
@@ -133,7 +243,8 @@ const Engine = (() => {
     for (const batch of days.values()) {
       // Do not update any team until the entire day has been forecast.
       for (const r of batch) {
-        if (!leagues.has(r.league)) leagues.set(r.league, { teams: new Map(), n: 50, h: 75, a: 60 });
+        if (!leagues.has(r.league))
+          leagues.set(r.league, { teams: new Map(), n: 50, h: 75, a: 60 });
         const l = leagues.get(r.league);
         const team = (name) => {
           if (!l.teams.has(name))
@@ -229,12 +340,19 @@ const Engine = (() => {
       bins: bins.filter((b) => b.n),
     };
   }
-  function backtest(rows, mode = 'normal') {
+  function marketReview(rows, mode) {
+    const offers = rows
+      .filter((r) => r.done && r.live?.quoteAt)
+      .map((r) => r.offers.find((o) => o.base && !!o.line === (mode === 'hand')))
+      .filter(Boolean);
+    return metrics(offers, 'base');
+  }
+  function backtest(rows, mode = 'normal', method = 'model') {
     const items = [],
       byDay = new Map();
     for (const r of rows) {
       const o = r.offers.find((o) => !!o.line === (mode === 'hand'));
-      if (!o?.odds || !o.model) continue;
+      if (!o?.odds || !o.model || !o[method]) continue;
       if (!byDay.has(r.date)) byDay.set(r.date, []);
       byDay.get(r.date).push(r);
       if (r.done) items.push({ ...o, row: r });
@@ -254,13 +372,27 @@ const Engine = (() => {
         single: metrics(items, key),
         records,
         n,
+        meanProbability: n ? sum(records.map((r) => r.prob)) / n : null,
         accuracy: n ? sum(records.map((r) => +r.hit)) / n : null,
         roi: n ? sum(records.map((r) => (r.hit ? r.odds - 1 : -1))) / n : null,
       };
     };
-    return { items, model: summarize('model'), base: summarize('base') };
+    return {
+      items,
+      model: summarize('model'),
+      base: summarize('base'),
+      ...(method === 'model' ? {} : { [method]: summarize(method) }),
+    };
   }
   return {
+    version,
+    minTraining,
+    marketReview,
+    fitPower,
+    calibrate,
+    freeze,
+    restore,
+    epl,
     fields,
     parse,
     run,

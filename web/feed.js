@@ -1,21 +1,5 @@
 // Match metadata is embedded by the collector. No remote requests are made in the browser.
-function restoreForecasts(rows, snapshot) {
-  for (const r of rows) {
-    const meta = snapshot.matches[r.date + '|' + r.code];
-    r.live = meta;
-    // Never reconstruct a missing forecast from the results acquired later.
-    r.info = meta.quoteAt && meta.info ? meta.info : { elo: [1500, 1500], games: [0, 0] };
-    r.offers = [E.offer(r, 0, r.normal)];
-    if (r.line) r.offers.push(E.offer(r, r.line, r.hand));
-  }
-  rows.sort((a, b) => a.live.kickoff.localeCompare(b.live.kickoff));
-  const days = new Map();
-  for (const r of rows) {
-    if (!days.has(r.date)) days.set(r.date, []);
-    days.get(r.date).push(r);
-  }
-  return { rows, days };
-}
+const restoreForecasts = Engine.restore;
 
 function currentStatus(r) {
   const m = r.live;
@@ -112,6 +96,14 @@ function contextPanel(r, panel) {
  }</section></div>`;
 }
 function reviewPanel(scope, assessedCount) {
+  const all = Engine.marketReview(scope, testMode);
+  const coverage = all
+    ? '全部有赛前报价的 ' +
+      all.n +
+      ' 场中，市场命中率为 ' +
+      exact(all.accuracy) +
+      '。下方对比仅用共同样本。'
+    : '';
   const finished = scope.filter((r) => r.done).reverse();
   const body = finished
     .map((r) => {
@@ -119,16 +111,23 @@ function reviewPanel(scope, assessedCount) {
       let result = '无对应玩法';
       if (!r.live.quoteAt) result = '赛后补录';
       else if (o)
-        result = !o.model ? '无模型预测' : E.indexMax(o.model) === o.actual ? '命中' : '未命中';
+        result = !o[testMethod]
+          ? '无对应预测'
+          : E.indexMax(o[testMethod]) === o.actual
+            ? '命中'
+            : '未命中';
       return (
         '<tr><td>' +
         esc(r.date + ' ' + r.code) +
         '</td><td>' +
         esc(r.home + ' ' + r.hg + ' : ' + r.ag + ' ' + r.away) +
         '</td><td>' +
-        (r.live.quoteAt ? timeStamp(r.live.quoteAt) : '—') +
+        (r.live.quoteAt
+          ? timeStamp(r.live.quoteAt) +
+            (r.live.prediction ? ' · v' + esc(r.live.prediction.version) : ' · 旧版还原')
+          : '—') +
         '</td><td>' +
-        (o?.model ? o.model.map(pct).join(' / ') : '—') +
+        (o?.[testMethod] ? o[testMethod].map(pct).join(' / ') : '—') +
         '</td><td>' +
         result +
         '</td></tr>'
@@ -138,11 +137,18 @@ function reviewPanel(scope, assessedCount) {
   return (
     '<section class="card mt"><div class="pad"><h2>竞彩赛后复盘</h2><p class="sub">已完赛 ' +
     finished.length +
-    ' 场，当前玩法有赛前模型记录 ' +
+    ' 场，当前玩法有' +
+    methods[testMethod] +
+    '记录 ' +
     assessedCount +
-    ' 场。赛后补录只展示比分。二场复盘要求两场在同一次采集时均未截止。</p></div>' +
+    ' 场。' +
+    coverage +
+    '赛后补录只展示比分。二场复盘要求两场在同一次采集时均未截止。</p></div>' +
     (body
-      ? table(['销售日与场次', '赛果', '最后赛前采集', '模型 · 胜 / 平 / 负', '状态'], body)
+      ? table(
+          ['销售日与场次', '赛果', '最后赛前采集', methods[testMethod] + ' · 胜 / 平 / 负', '状态'],
+          body,
+        )
       : empty('等待赛果更新')) +
     '</section>'
   );
@@ -160,7 +166,11 @@ function dailyReport(rows) {
       '',
       r.code + ' ' + r.league + ' ' + r.home + ' vs ' + r.away + ' · ' + currentStatus(r),
       '开球 ' + m.kickoff + ' · 销售截止 ' + m.end,
-      m.quoteAt ? '赛前记录 ' + m.quoteAt : '无赛前记录，无法评估预测',
+      m.quoteAt
+        ? '赛前记录 ' +
+            m.quoteAt +
+            (m.prediction ? ' · v' + m.prediction.version : ' · 旧版参数还原')
+        : '无赛前记录，无法评估预测',
     );
     for (const o of r.offers.filter((x) => x.odds)) {
       report.push(
@@ -170,7 +180,9 @@ function dailyReport(rows) {
           ' · 市场 ' +
           o.base.map(pct).join(' / ') +
           ' · 模型 ' +
-          (o.model ? o.model.map(pct).join(' / ') : '样本或数据不足'),
+          (o.model ? o.model.map(pct).join(' / ') : '样本或数据不足') +
+          (o.blend ? ' · 融合实验 ' + o.blend.map(pct).join(' / ') : '') +
+          (o.calibrated ? ' · 校准实验 ' + o.calibrated.map(pct).join(' / ') : ''),
       );
     }
     if (m.extra) {

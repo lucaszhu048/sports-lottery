@@ -23,9 +23,9 @@ def connect(path):
 
 def record(db, rows, at):
     for r in rows:
-        if r["score"] is not None and at >= datetime.fromisoformat(r["kickoff"]) + timedelta(
-            hours=2
-        ):
+        if r["score"] is not None and at >= datetime.fromisoformat(
+            r["kickoff"]
+        ) + timedelta(hours=2):
             phase = "result"
         elif (
             not r["closed"]
@@ -36,6 +36,8 @@ def record(db, rows, at):
             phase = "pre"
         else:
             phase = "closed"
+        if phase != "pre" and "prediction" in r:
+            r = {k: v for k, v in r.items() if k != "prediction"}
         db.execute(
             "INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?)",
             (
@@ -49,7 +51,7 @@ def record(db, rows, at):
         )
 
 
-def snapshot(db, now):
+def snapshot(db, now, *, allow_empty=False):
     table = {}
     for day, code, fid, at, phase, payload in db.execute(
         "SELECT * FROM observations WHERE at<=? ORDER BY at,rowid", (now.isoformat(),)
@@ -106,7 +108,8 @@ def snapshot(db, now):
             changes=slot["changes"],
             extra=row.get("extra"),
             info=row.get("info"),
+            prediction=slot.get("pre", {}).get("prediction"),
         )
-    if not meta:
+    if not meta and not allow_empty:
         raise ValueError("没有可展示的有效赛事")
     return out.getvalue(), meta

@@ -2,7 +2,7 @@
 'use strict';
 const E = require('./web/engine');
 const fs = require('node:fs');
-const { rows } = E.run(fs.readFileSync('data/history.csv', 'utf8'));
+const { rows } = E.epl(fs.readFileSync('data/history.csv', 'utf8'));
 const pct = (x) => (x * 100).toFixed(2) + '%';
 const seasons = [...new Set(rows.map((r) => r.code.slice(0, 4)))];
 const evaluation = [...seasons, 'all'].map((id) => {
@@ -13,8 +13,36 @@ const evaluation = [...seasons, 'all'].map((id) => {
   };
 });
 const totals = evaluation.at(-1);
+const trials = [
+  ['融合实验', 'blend'],
+  ['校准实验', 'calibrated'],
+].flatMap(([label, method]) => {
+  const b = E.backtest(rows, 'normal', method);
+  return [
+    ['原始模型', 'model'],
+    ['市场基准', 'base'],
+    [label, method],
+  ].map(([name, key]) => {
+    const { single, n, meanProbability, accuracy } = b[key];
+    return (
+      '| ' +
+      [
+        label,
+        name,
+        single.n,
+        pct(single.accuracy),
+        single.loss.toFixed(4),
+        single.brier.toFixed(4),
+        n,
+        pct(meanProbability),
+        pct(accuracy),
+      ].join(' | ') +
+      ' |'
+    );
+  });
+});
 const report = [
-  '# 球场实验室 V0.1 · 英超历史回测',
+  '# 球场实验室 V0.3 · 英超历史回测',
   '',
   '数据来自 [Football-Data](https://www.football-data.co.uk/englandm.php) 的 E0 赛季文件，共 ' +
     rows.length +
@@ -50,8 +78,18 @@ const report = [
   '|---|---:|---:|---:|---:|---:|',
   ...evaluation.map(
     ({ label, model: m, base: b }) =>
-      '| ' + [label, m.n, pct(m.accuracy), pct(b.accuracy), pct(m.roi), pct(b.roi)].join(' | ') + ' |',
+      '| ' +
+      [label, m.n, pct(m.accuracy), pct(b.accuracy), pct(m.roi), pct(b.roi)].join(' | ') +
+      ' |',
   ),
+  '',
+  '## V0.3 同场对照',
+  '',
+  '融合实验按市场 80% 和原始模型 20% 计算。校准实验前三季只积累历史，之后逐季使用此前赛季拟合概率指数。每组仅使用三种方法共同可评估的比赛，不能跨组直接比较命中率。',
+  '',
+  '| 实验组 | 方法 | 场次 | 单场命中 | Log Loss | Brier | 组合天数 | 平均联合概率 | 两场均命中 |',
+  '|---|---|---:|---:|---:|---:|---:|---:|---:|',
+  ...trials,
   '',
   '## 解读',
   '',
@@ -64,7 +102,7 @@ const report = [
       ? '总体预测质量未超过市场，不能据此宣称存在稳定优势。'
       : '总体对数损失低于市场，仍需独立样本验证。'),
   '',
-  '按日期顺序执行，整天预测完成后再更新 Elo 和进失球统计。赛季间沿用历史，双方此前同联赛记录均不少于 5 场才参与对照。模型使用固定的启发式参数，没有利用赔率进行拟合。本报告是历史回放，没有预注册独立测试集。未接入实时伤停、阵容或赔率变动信息。',
+  '按日期顺序执行，整天预测完成后再更新 Elo 和进失球统计。赛季间沿用历史，双方此前同联赛记录均不少于 5 场才参与对照。原始模型使用固定的启发式参数，没有利用赔率进行拟合。本报告是历史回放，没有预注册独立测试集。未接入实时伤停、阵容或赔率变动信息。',
   '',
   '复现命令为 `python build.py` 和 `node report.js`。原始数据校验值在 data/sources.json 中。',
   '',

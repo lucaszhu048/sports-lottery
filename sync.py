@@ -1,4 +1,4 @@
-"""Update the local V0.2 snapshot once, or run a private preview with periodic refresh."""
+"""Update the local V0.3 snapshot once, or run a private preview with periodic refresh."""
 
 import argparse
 import csv
@@ -84,12 +84,16 @@ def enrich(rows, now):
         if not extra:
             continue
         try:
-            extra["news"] = football.headlines(articles[r["league"]], extra["teams"], now)
+            extra["news"] = football.headlines(
+                articles[r["league"]], extra["teams"], now
+            )
         except (ValueError, KeyError, TypeError):
             extra["news"] = None
         requests.append(
             dict(
-                history=extra.pop("history"), teams=extra.pop("teams"), date=now.date().isoformat()
+                history=extra.pop("history"),
+                teams=extra.pop("teams"),
+                date=now.date().isoformat(),
             )
         )
         r["extra"] = extra
@@ -107,11 +111,61 @@ def enrich(rows, now):
             r["info"] = info
 
 
+def run_review(**inputs):
+    result = subprocess.run(
+        ["node", str(build.ROOT / "review.js")],
+        input=json.dumps(inputs, ensure_ascii=False, allow_nan=False),
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def freeze_predictions(db, rows, now):
+    # Use only results already known before this Beijing calendar day.
+    # archive.record rechecks the actual completion time against the deadline.
+    active = [
+        r
+        for r in rows
+        if not r["closed"]
+        and r["score"] is None
+        and (r["normal"] or r["hand"])
+        and now < datetime.fromisoformat(r["end"])
+    ]
+    if not active:
+        return
+    today = now.astimezone(lottery.CN).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    cutoff = today - timedelta(microseconds=1)
+    source, matches = archive.snapshot(db, cutoff, allow_empty=True)
+    saved = run_review(csv=source if matches else "", matches=matches, rows=active)
+    if len(saved) != len(active):
+        raise ValueError("预测存档数量异常")
+    for r, prediction in zip(active, saved, strict=True):
+        prediction["trainingThrough"] = cutoff.date().isoformat()
+        r["prediction"] = prediction
+
+
+def write_review(csv, feed):
+    report = run_review(csv=csv, matches=feed["matches"], updated=feed["updated"])
+    path = DATA / "review.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False),
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+
+
 def collect(db, now, history_days):
     today = now.date()
     rows = lottery.parse(fetch(lottery.SOURCE))
     if not any(
-        r["day"] in {today.isoformat(), (today + timedelta(days=1)).isoformat()} for r in rows
+        r["day"] in {today.isoformat(), (today + timedelta(days=1)).isoformat()}
+        for r in rows
     ):
         raise ValueError("竞彩页没有今天或明天的销售记录，保留上次快照")
     present = {r["day"] for r in rows}
@@ -134,6 +188,12 @@ def collect(db, now, history_days):
     except Exception as e:
         errors.append("部分外部战绩或模型未取得")
         print("补充数据失败", e, flush=True)
+    if shutil.which("node"):
+        try:
+            freeze_predictions(db, rows, now)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            errors.append("本次未能封存预测概率，仅保留赛前输入")
+            print("概率存档失败", type(error).__name__, flush=True)
     at = datetime.now(lottery.CN).replace(microsecond=0)
     # Only timestamp new observations after all the inputs have actually arrived.
     with db:
@@ -188,11 +248,21 @@ def update(history_days, include_brief=False):
     (DATA / "lottery.csv").write_text(csv, encoding="utf-8")
     history = season_history(datetime.now(lottery.CN))
     if not shutil.which("node"):
-        feed["warnings"].append("未安装 Node，缺少赛前模型估计")
+        feed["warnings"].append("未安装 Node，缺少模型估计、概率存档和自动复盘")
+    else:
+        try:
+            write_review(csv, feed)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            feed["warnings"].append("本次自动复盘失败，已保留上次报告")
+            print("复盘失败", type(err).__name__, flush=True)
     if include_brief:
-        content = brief.summarize([json.loads(row[0]) for row in sqlite_rows(feed["updated"])])
+        content = brief.summarize(
+            [json.loads(row[0]) for row in sqlite_rows(feed["updated"])]
+        )
         if content:
-            (DATA / "brief.txt").write_text(feed["updated"] + "\n" + content, encoding="utf-8")
+            (DATA / "brief.txt").write_text(
+                feed["updated"] + "\n" + content, encoding="utf-8"
+            )
             feed["brief"] = content
     contents = {
         "jc": csv,
@@ -238,7 +308,8 @@ def serve(args):
 
     def log(message):
         status.write_text(
-            datetime.now(lottery.CN).isoformat() + " " + message + "\n", encoding="utf-8"
+            datetime.now(lottery.CN).isoformat() + " " + message + "\n",
+            encoding="utf-8",
         )
 
     def loop():
@@ -260,7 +331,9 @@ def serve(args):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument(
-        "--brief", action="store_true", help="One paid OpenAI API call using local credentials"
+        "--brief",
+        action="store_true",
+        help="One paid OpenAI API call using local credentials",
     )
     cli.add_argument("--serve", action="store_true")
     cli.add_argument("--host", default="127.0.0.1")

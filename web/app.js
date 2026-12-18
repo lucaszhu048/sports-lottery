@@ -133,12 +133,34 @@ let mode = 'all',
   reviewPage = 0,
   season = 'all',
   testMode = 'normal',
+  testMethod = 'model',
   query = '';
+const methods = { model: '原始模型', base: '市场基准', blend: '融合实验', calibrated: '校准实验' };
+const experiments = () =>
+  ['jc', 'epl'].includes(source)
+    ? [
+        ['blend', methods.blend],
+        ['calibrated', methods.calibrated],
+      ]
+    : [];
+function experimentNote(key) {
+  if (key === 'blend')
+    return '融合实验采用 80% 市场概率和 20% 原始模型，权重固定，尚未证实优于市场。';
+  if (key === 'calibrated')
+    return source === 'epl'
+      ? '前三个赛季用于积累样本，此后每季用此前赛季的胜平负结果拟合校准参数。'
+      : '按同联赛和玩法分别校准，至少需要 ' + E.minTraining + ' 场截至前一天已结算的同版预测。';
+  return '';
+}
 const cache = {};
 function load(key) {
   source = key;
   data = cache[key] ??=
-    key === 'jc' ? restoreForecasts(E.parse(datasets.jc), feed) : E.run(datasets[key]);
+    key === 'jc'
+      ? restoreForecasts(E.parse(datasets.jc), feed)
+      : key === 'epl'
+        ? E.epl(datasets.epl)
+        : E.run(datasets[key]);
   const openDay = key === 'jc' ? data.rows.find((r) => currentStatus(r) === '赛前')?.date : null;
   chooseDay(openDay || [...data.days.keys()].at(-1));
   reviewPage = 0;
@@ -146,6 +168,7 @@ function load(key) {
   mode = 'all';
   basis = 'auto';
   testMode = 'normal';
+  testMethod = 'model';
   sort = 'prob';
 }
 function chooseDay(d) {
@@ -248,6 +271,7 @@ function render() {
         comboPage,
         season,
         testMode,
+        testMethod,
         reviewPage,
       };
       history.replaceState({ ...history.state, pitchReload: view }, '');
@@ -495,9 +519,20 @@ function forecast(r) {
   const row = (title, values) =>
     `<div class="metric"><span>${title}</span>${values.map((x) => `<b>${x}</b>`).join('')}</div>`;
   const comparison = o.base
-    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${ref ? row('国际概率', E.market(ref.latest).map(pct)) : ''}</div>`
+    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${o.blend ? row('融合实验', o.blend.map(pct)) : ''}${o.calibrated ? row('校准实验', o.calibrated.map(pct)) : ''}${ref ? row('国际概率', E.market(ref.latest).map(pct)) : ''}</div>`
     : '';
-  const method = `<details class="method"><summary>${icon('info', 16)}概率说明${icon('chevron', 14)}</summary><p>${o.model ? '模型结合 Elo 和近期进失球，用泊松分布计算各比分的概率。' : ''}市场概率由三项赔率取倒数后归一化。${ref ? '国际概率来自 ' + esc(ref.provider) + ' 的同场胜平负报价。' : ''}${r.live?.quoteAt ? ' 赛前采集于 ' + timeStamp(r.live.quoteAt) + '。' : ''}</p></details>`;
+  const provenance = r.live?.quoteAt
+    ? r.live.prediction
+      ? ' 赛前存档 v' + esc(r.live.prediction.version) + '。'
+      : ' 旧版按赛前存档参数还原。'
+    : '';
+  const extra =
+    provenance +
+    (o.blend ? experimentNote('blend') : '') +
+    (o.fit
+      ? experimentNote('calibrated') + ' 本次使用 ' + o.fit.n + ' 场，指数 ' + o.fit.alpha + '。'
+      : '');
+  const method = `<details class="method"><summary>${icon('info', 16)}概率说明${icon('chevron', 14)}</summary><p>${o.model ? '模型结合 Elo 和近期进失球，用泊松分布计算各比分的概率。' : ''}市场概率由三项赔率取倒数后归一化。${ref ? '国际概率来自 ' + esc(ref.provider) + ' 的同场胜平负报价。' : ''}${r.live?.quoteAt ? ' 赛前采集于 ' + timeStamp(r.live.quoteAt) + '。' : ''}${extra}</p></details>`;
   return `<div class="card pad prediction"><div class="between"><h2>${o.model ? '赛果预测' : o.base ? '市场概率' : '赛果分析'}${series ? `<small>${o.model ? '模型估算' : '赔率换算'}</small>` : ''}</h2>${pick}</div>${chart}${note}${comparison}${method}</div>
  <div class="split">${scores(r)}${strength(r)}</div>`;
 }
@@ -652,6 +687,8 @@ function emptyPairs(eligible) {
   const priced = eligible.filter((r) =>
     r.offers.some((o) => o.odds && (mode === 'all' || (mode === 'hand') === !!o.line)),
   );
+  if (['blend', 'calibrated'].includes(basis) && priced.length >= 2)
+    return '当前玩法可用的' + methods[basis] + '记录不足两场，可切换概率来源。';
   if (basis === 'model' && priced.length >= 2)
     return '该玩法有模型预测的场次不足两场，可切换到「优先模型，缺失用市场」。';
   return '该玩法有完整赔率的场次不足两场，请切换玩法或日期。';
@@ -661,7 +698,7 @@ function combos() {
   const eligible = source === 'jc' ? day.filter((r) => currentStatus(r) === '赛前') : day;
   const results = E.pairs(eligible, mode, basis, sort);
   comboPage = Math.min(comboPage, Math.max(0, Math.ceil(results.length / 20) - 1));
-  const src = (c) => (basis === 'base' || !c.o.model ? '市场' : '模型');
+  const src = (c) => (basis === 'auto' ? (c.o.model ? '模型' : '市场') : methods[basis]);
   const leg = (c) =>
     '<b class="pairTeams">' +
     badge(c.r.home) +
@@ -696,6 +733,7 @@ function combos() {
         ['auto', '优先模型，缺失用市场'],
         ['model', '仅模型概率'],
         ['base', '仅市场概率'],
+        ...experiments(),
       ],
       basis,
       '概率来源',
@@ -739,7 +777,8 @@ function combos() {
       (source === 'jc' ? '有效赛前场次 ' + eligible.length + ' 场，' : '') +
         '共 <b>' +
         results.length.toLocaleString() +
-        ' 种</b>组合。联合概率假定两场比赛相互独立，实际可能存在关联。',
+        ' 种</b>组合。联合概率假定两场比赛相互独立，实际可能存在关联。' +
+        experimentNote(basis),
     ) +
     '<div class="card mt pairs">' +
     (view
@@ -822,8 +861,8 @@ function backtest() {
 function renderBacktest() {
   const years = [...new Set(data.rows.map(seasonOf))].reverse();
   const scope = data.rows.filter((r) => season === 'all' || seasonOf(r) === season);
-  const b = E.backtest(scope, testMode),
-    m = b.model.single,
+  const b = E.backtest(scope, testMode, testMethod),
+    m = b[testMethod].single,
     t = b.base.single;
   reviewPage = Math.min(reviewPage, Math.max(0, Math.ceil(b.items.length / 20) - 1));
   const controls =
@@ -849,6 +888,9 @@ function renderBacktest() {
       testMode,
       '回测玩法',
     ) +
+    (experiments().length
+      ? select('testMethod', [['model', methods.model], ...experiments()], testMethod, '对比方法')
+      : '') +
     (m
       ? btn('export', '导出单场明细') + (b.model.n ? btn('pairExport', '导出二场明细') : '')
       : '') +
@@ -864,10 +906,34 @@ function renderBacktest() {
     reviewPage = 0;
     backtest();
   });
+  ctrl('testMethod', (v) => {
+    testMethod = v;
+    reviewPage = 0;
+    backtest();
+  });
+  if (testMethod !== 'model')
+    $('body').insertAdjacentHTML(
+      'beforeend',
+      hint(experimentNote(testMethod) + ' 仅比较三种方法同时有记录的场次。'),
+    );
   if (source === 'jc')
     $('body').insertAdjacentHTML('beforeend', reviewPanel(scope, b.items.length));
   if (!m) {
-    if (source === 'jc') return;
+    if (source === 'epl' && testMethod === 'calibrated' && testMode === 'normal') {
+      $('body').insertAdjacentHTML(
+        'beforeend',
+        empty('本赛季尚无校准样本，请选择 2022 / 23 或之后的赛季。'),
+      );
+      return;
+    }
+    if (source === 'jc') {
+      if (testMethod !== 'model')
+        $('body').insertAdjacentHTML(
+          'beforeend',
+          empty('尚无该实验的已完赛样本。旧版记录不补算实验结果。'),
+        );
+      return;
+    }
     $('body').insertAdjacentHTML(
       'beforeend',
       empty(
@@ -882,6 +948,7 @@ function renderBacktest() {
   const compare = [
     ['Elo + 泊松', b.model],
     ['市场基准', b.base],
+    ...(testMethod === 'model' ? [] : [[methods[testMethod], b[testMethod]]]),
   ]
     .map(
       ([name, r]) =>
@@ -902,7 +969,8 @@ function renderBacktest() {
         '</td></tr>',
     )
     .join('');
-  const compareText = m.loss === t.loss ? '持平' : m.loss < t.loss ? '模型更低' : '市场基准更低';
+  const compareText =
+    m.loss === t.loss ? '持平' : m.loss < t.loss ? methods[testMethod] + '更低' : '市场基准更低';
   const bins = m.bins
     .map(
       (x) =>
@@ -939,7 +1007,7 @@ function renderBacktest() {
         '</td><td>' +
         lineTitle(x) +
         '</td><td>' +
-        x.model.map(pct).join(' / ') +
+        x[testMethod].map(pct).join(' / ') +
         '</td><td>' +
         x.base.map(pct).join(' / ') +
         '</td><td>' +
@@ -951,9 +1019,18 @@ function renderBacktest() {
     'beforeend',
     cards([
       ['可比场次', m.n.toLocaleString(), '范围内共 ' + scope.length + ' 场'],
-      ['模型命中率', exact(m.accuracy), '每场取概率最高的结果'],
+      [methods[testMethod] + '命中率', exact(m.accuracy), '每场取概率最高的结果'],
       ['市场命中率', exact(t.accuracy), '同样本 · 赔率归一化'],
-      ['二场组合样本', b.model.n + ' 天', '每天各取一组'],
+      [
+        '二场组合样本',
+        b.model.n + ' 天',
+        b.model.n
+          ? '平均预测 ' +
+            exact(b[testMethod].meanProbability) +
+            ' · 实际 ' +
+            exact(b[testMethod].accuracy)
+          : '每天各取一组',
+      ],
     ]) +
       hint(
         '本期对数损失（Log Loss）比较结果为<b>' +
@@ -972,13 +1049,22 @@ function renderBacktest() {
         ['方法', '单场命中率', 'Log Loss', 'Brier', '单场模拟 ROI', '二场命中率', '二场模拟 ROI'],
         compare,
       ) +
-      '<div class="pad sub">按每次 1 单位等额模拟，每日将各场最高概率选项从高到低排序，取前两场。用两项赔率的乘积计算返还，未计限额、税费及特殊结算。两个方法独立选取，可能选择不同的比赛。</div></section>' +
-      '<section class="card mt"><div class="pad"><h2>模型概率校准</h2><p class="sub">按模型每场最高概率分组。小样本的命中率波动很大。</p></div>' +
+      '<div class="pad sub">按每次 1 单位等额模拟，每日将各场最高概率选项从高到低排序，取前两场。用两项赔率的乘积计算返还，未计限额、税费及特殊结算。各方法独立选取，可能选择不同的比赛。</div></section>' +
+      '<section class="card mt"><div class="pad"><h2>' +
+      methods[testMethod] +
+      '的概率校准</h2><p class="sub">按每场最高概率分组。小样本的命中率波动很大。</p></div>' +
       table(['预测区间', '场次', '平均预测', '实际命中', '实际 − 预测'], bins) +
       '</section>' +
       '<section class="card mt"><div class="pad"><h2>逐场复盘</h2></div>' +
       table(
-        ['日期', '对阵与赛果', '玩法', '模型 · 胜 / 平 / 负', '市场 · 胜 / 平 / 负', '实际结果'],
+        [
+          '日期',
+          '对阵与赛果',
+          '玩法',
+          methods[testMethod] + ' · 胜 / 平 / 负',
+          '市场 · 胜 / 平 / 负',
+          '实际结果',
+        ],
         recent,
       ) +
       pagination(m.n, reviewPage) +
@@ -1005,6 +1091,14 @@ function renderBacktest() {
           '平赔',
           '负赔',
           '实际结果',
+          '采集时间',
+          '预测来源',
+          '比较方法',
+          '比较胜',
+          '比较平',
+          '比较负',
+          '校准样本',
+          '校准指数',
         ],
         ...b.items.map((x) => [
           x.row.date,
@@ -1017,6 +1111,12 @@ function renderBacktest() {
           ...x.base,
           ...x.odds,
           E.labels(x.line)[x.actual],
+          x.row.live?.quoteAt,
+          x.row.live ? x.row.live.prediction?.version || '旧版参数还原' : '历史模拟',
+          methods[testMethod],
+          ...x[testMethod],
+          x.fit?.n,
+          x.fit?.alpha,
         ]),
       ]),
     ),
@@ -1026,7 +1126,7 @@ function renderBacktest() {
       '二场回测.csv',
       csv([
         ['日期', '方法', '第一场', '第二场', '联合概率', '组合赔率', '净变化'],
-        ...['model', 'base'].flatMap((k) =>
+        ...[...new Set(['model', 'base', testMethod])].flatMap((k) =>
           b[k].records.map((p) => [
             p.left.r.date,
             k,
@@ -1345,10 +1445,11 @@ function restoreRefresh() {
   if (data.rows.some((r) => seasonOf(r) === view.season)) season = view.season;
   const validPage = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
   reviewPage = validPage(view.reviewPage);
+  if (['model', 'blend', 'calibrated'].includes(view.testMethod)) testMethod = view.testMethod;
   if (!data.days.has(view.date)) return;
   chooseDay(view.date);
   if (['all', 'hand', 'normal'].includes(view.mode)) mode = view.mode;
-  if (['base', 'model', 'auto'].includes(view.basis)) basis = view.basis;
+  if (['base', 'model', 'auto', 'blend', 'calibrated'].includes(view.basis)) basis = view.basis;
   if (['prob', 'ev', 'odds'].includes(view.sort)) sort = view.sort;
   comboPage = validPage(view.comboPage);
   savedOnly = view.savedOnly === true;
