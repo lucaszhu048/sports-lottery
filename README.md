@@ -99,12 +99,12 @@ node --test tests/engine.test.js
 - `report.js` 输出 `dist/backtest.md` 赛季报告。
 - `tests/` 包含概率、日期隔离、赔率校验、组合、历史回归和浏览器流程测试。
 
-## Cloudflare 私人站点
+## Cloudflare 免登录站点
 
-私人站点分开部署程序与数据。Worker 在 Cloudflare Access 验证后核对 `OWNER_EMAIL`，仅向匹配的邮箱返回页面。所有响应禁用共享缓存。关闭 Access、缺少邮箱或身份校验失败时，程序返回 403。登录后若 KV 中还没有快照，返回 503。
+部署后，任何人都可以读取、下载页面中展示的赛程、赔率、赛果及内置回测数据。请在发布前确认数据与图片的使用授权。站点沿用旧 Worker 名称，名称中的 private 不代表访问受限。无需开通 Zero Trust。
 
-- 在项目根目录使用 Node.js 22 或更高版本。可用 `npx wrangler@4.175.0 deploy --dry-run` 检查构建。部署前请在自己的账号下确认 Worker 名称可用，避免覆盖已有项目。首次部署后配置名为 `SNAPSHOT` 的私有 KV 绑定和 `OWNER_EMAIL` 运行时密钥。后续部署按同名绑定继承 KV。
-- 在 Workers & Pages 中选择这个 Worker，进入 Access 并保护所有流量。登录策略限定本人邮箱或 Cloudflare 账号，程序会再次核对邮箱。保持预览地址关闭，避免使用静态资源路由。可参考 [Workers 登录保护](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)。
-- 在 Settings → Build 中连接 GitHub，只授权当前仓库，生产分支选 `main`，根目录用仓库根目录。构建命令可留空，部署命令为 `npx wrangler@4.175.0 deploy`。关闭非生产分支构建。不要让未受信任的分支和拉取请求访问生产绑定。参见 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)。
-- `cloudflare/build.mjs` 只打包 `web/` 下的界面和浏览器算法。GitHub 构建不需要赛程、图片缓存、数据库或个人账号配置。采集器代码需在运行采集的环境单独更新。
-- 采集端默认关闭上传。确认已配置登录保护后，可在本地 `data/cloudflare.json` 中配置 `account_id`、`namespace_id`、`hostname` 和 `wrangler` 四个字段，分别填目标账号 ID、对应 KV 的 ID、该 Worker 的完整 workers.dev 主机名及已授权的 Wrangler 可执行文件路径。凭据由 Wrangler 管理。每次成功采集后先验证匿名请求转到 Access，再更新 KV 的 `snapshot.v1`，上传结果见 `data/cloudflare-status.txt`。采集器停机或休眠时，站点仍提供最后一次成功上传的数据。
+- 在仓库根目录用 Node.js 22 或更高版本运行 `npx wrangler@4.175.0 deploy --dry-run` 检查构建。部署到自己的账号时核对 Worker 名称和 `SNAPSHOT` KV 绑定。后续部署按同名绑定继承 KV。
+- 在 Settings → Build 连接 GitHub，生产分支选 `main`，根目录保持默认，构建命令留空，部署命令为 `npx wrangler@4.175.0 deploy`。建议关闭非生产分支构建。参见 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)。
+- `cloudflare/build.mjs` 从 `web/` 打包界面和浏览器算法。Worker 只读取 KV 键 `public.v1`，不读取旧的私人快照。页面只接受 GET、HEAD，提供禁止抓取的提示，并按访问 IP 在各 Cloudflare 节点限制每分钟约 60 次页面请求。爬虫可以忽略提示。
+- 在单独运行采集器的环境中，上传默认关闭。在本地 `data/cloudflare.json` 配置 `account_id`、`namespace_id`、`hostname` 和 `wrangler`，核对目标账号、KV、Worker 主机名和已授权的 Wrangler 路径。只有明确设置 `"publish_public": true` 才会随采集更新公开快照。上传结果见 `data/cloudflare-status.txt`。采集器停机、休眠或上传失败时，站点继续显示上次成功上传的数据。
+- 仅发布内置数据集及赛事资料。用户在浏览器中导入的 CSV、付费简报、本地数据库和密钥不进入公开快照。请勿将本地配置、生成结果或真实数据提交到 GitHub。

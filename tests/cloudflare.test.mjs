@@ -2,32 +2,30 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorker } from '../cloudflare/worker.mjs';
 const worker = createWorker(['<head>', '</head>']);
-const owner = 'owner@example.invalid';
-const context = (email) => ({ access: { getIdentity: async () => ({ email }) } });
-const request = (path = '/', method = 'GET') => new Request('https://unit.invalid' + path, { method });
-test('only verified owner can read the snapshot', async () => {
+const request = (path = '/', method = 'GET') =>
+  new Request('https://unit.invalid' + path, { method, headers: { 'CF-Connecting-IP': '192.0.2.1' } });
+test('anonymous visitors can read only the public snapshot', async () => {
   const env = {
-    OWNER_EMAIL: owner,
     SNAPSHOT: {
       get: async (key, type) => {
-        assert.equal(key, 'snapshot.v1');
+        assert.equal(key, 'public.v1');
         assert.equal(type, 'arrayBuffer');
         return 'snapshot';
       },
     },
   };
-  const response = await worker.fetch(request(), env, context(owner.toUpperCase()));
+  const response = await worker.fetch(request(), env);
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('cache-control'), /private, no-store/);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  assert.match(response.headers.get('x-robots-tag'), /noindex/);
   assert.equal(await response.text(), '<head>snapshot</head>');
-  const head = await worker.fetch(request('/live.html', 'HEAD'), env, context(owner));
+  const head = await worker.fetch(request('/live.html', 'HEAD'), env);
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
 });
-test('deny by default before touching storage', async () => {
+test('unsupported paths and writes never touch storage', async () => {
   let reads = 0;
   const env = {
-    OWNER_EMAIL: owner,
     SNAPSHOT: {
       get: async () => {
         reads++;
@@ -35,37 +33,35 @@ test('deny by default before touching storage', async () => {
       },
     },
   };
-  for (const ctx of [
-    {},
-    context('guest@example.invalid'),
-    context(null),
-    {
-      access: {
-        getIdentity: async () => {
-          throw new Error('unavailable');
-        },
-      },
-    },
+  for (const path of [
+    '/snapshot.v1',
+    '/public.v1',
+    '/data/observations.sqlite',
+    '/data/cloudflare.json',
+    '/api/upload',
   ]) {
-    const res = await worker.fetch(request(), env, ctx);
-    assert.equal(res.status, 403);
-    assert.equal(await res.text(), '');
+    assert.equal((await worker.fetch(request(path), env)).status, 404);
   }
-  assert.equal((await worker.fetch(request(), { ...env, OWNER_EMAIL: '' }, context(owner))).status, 403);
-  assert.equal(
-    (await worker.fetch(request('/data/observations.sqlite'), env, context(owner))).status,
-    404,
-  );
-  assert.equal((await worker.fetch(request('/', 'POST'), env, context(owner))).status, 405);
+  for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) {
+    const response = await worker.fetch(request('/', method), env);
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get('allow'), 'GET, HEAD');
+  }
+  assert.match(await (await worker.fetch(request('/robots.txt'), env)).text(), /Disallow: \//);
   assert.equal(reads, 0);
 });
-test('missing snapshot returns empty non-cacheable error', async () => {
-  const res = await worker.fetch(
-    request(),
-    { OWNER_EMAIL: owner, SNAPSHOT: { get: async () => null } },
-    context(owner),
-  );
+test('missing public data never serves a private fallback', async () => {
+  const res = await worker.fetch(request(), {
+    SNAPSHOT: { get: async (key) => (key === 'snapshot.v1' ? 'private' : null) },
+  });
   assert.equal(res.status, 503);
   assert.equal(await res.text(), '');
   assert.match(res.headers.get('cache-control'), /no-store/);
+});
+test('rate limiting runs before KV reads', async () => {
+  const res = await worker.fetch(request(), {
+    PAGE_LIMIT: { limit: async ({ key }) => ({ success: key !== '192.0.2.1' }) },
+  });
+  assert.equal(res.status, 429);
+  assert.equal(res.headers.get('retry-after'), '60');
 });

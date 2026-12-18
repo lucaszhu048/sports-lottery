@@ -5,70 +5,63 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from urllib.error import HTTPError
 
 from cloudflare import publish
 
 HOST = "pitch-lab-private.sandbox.workers.dev"
 
 
-class PrivateUpload(unittest.TestCase):
-    def test_private_block(self):
-        body = publish.payload({"jc": "</script>"}, {"matches": {"x": {}}})
+class PublicUpload(unittest.TestCase):
+    def managed(self, patcher):
+        mock = patcher.start()
+        self.addCleanup(patcher.stop)
+        return mock
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.settings = Path(folder.name) / "settings.json"
+        self.managed(patch.object(publish, "SETTINGS", self.settings))
+        self.run = self.managed(patch.object(publish.subprocess, "run"))
+        self.cfg = dict(
+            account_id="a" * 32, namespace_id="b" * 32, hostname=HOST, wrangler="wrangler"
+        )
+        self.contents = {"jc": "</script>", "custom": "sensitive-import"}
+        self.feed = {"matches": {"x": {}}, "brief": "sensitive-brief", "token": "sensitive-token"}
+
+    def test_public_block(self):
+        body = publish.payload(self.contents, self.feed)
         self.assertEqual(body.count(b"</script>"), 1)
         self.assertNotIn(b"<body>", body)
+        self.assertNotIn(b"sensitive-", body)
         self.assertIn(b"const datasets = ", body)
 
     def test_disabled_without_settings(self):
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(publish, "SETTINGS", Path(directory) / "missing"),
-            patch.object(publish, "publish") as upload,
-        ):
-            publish.sync_if_enabled({}, None)
-            upload.assert_not_called()
+        publish.sync_if_enabled({}, None)
+        self.run.assert_not_called()
 
-    def test_refuse_unprotected_or_unexpected_hosts(self):
-        with patch.object(publish, "build_opener") as opener:
+    def test_require_explicit_public_opt_in(self):
+        for flag in (None, False, "true", 1):
+            self.settings.write_text(json.dumps({**self.cfg, "publish_public": flag}))
+            with self.assertRaises(RuntimeError):
+                publish.publish(self.contents, self.feed)
+        self.run.assert_not_called()
+
+    def test_refuse_unexpected_destination(self):
+        for key in ("hostname", "account_id", "namespace_id"):
+            self.settings.write_text(
+                json.dumps({**self.cfg, "publish_public": True, key: "unexpected"})
+            )
             with self.assertRaises(ValueError):
-                publish.verify_access("other.example.invalid")
-            opener.assert_not_called()
-            with self.assertRaises(RuntimeError):
-                publish.verify_access(HOST)
-            opener.return_value.open.side_effect = HTTPError(
-                "", 302, "", {"Location": "https://example.invalid/cdn-cgi/access/login/"}, None
-            )
-            with self.assertRaises(RuntimeError):
-                publish.verify_access(HOST)
+                publish.publish(self.contents, self.feed)
+        self.run.assert_not_called()
 
-    def test_single_snapshot_after_access_gate(self):
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(publish, "SETTINGS", Path(directory) / "settings.json"),
-            patch.object(publish, "build_opener") as opener,
-            patch.object(publish.subprocess, "run") as run,
-        ):
-            publish.SETTINGS.write_text(
-                json.dumps(
-                    dict(
-                        account_id="a" * 32,
-                        namespace_id="b" * 32,
-                        hostname=HOST,
-                        wrangler="wrangler",
-                    )
-                )
-            )
-            opener.return_value.open.side_effect = HTTPError(
-                "",
-                302,
-                "",
-                {"Location": "https://unit.cloudflareaccess.com/cdn-cgi/access/login/" + HOST},
-                None,
-            )
-            publish.publish({"jc": "<test>"}, {"matches": {"x": {}}})
-            args = run.call_args.args[0]
-            self.assertEqual(args[-2], "--path")
-            self.assertFalse(Path(args[-1]).exists())
-            self.assertEqual(run.call_args.kwargs["env"]["CLOUDFLARE_ACCOUNT_ID"], "a" * 32)
-            self.assertIn("snapshot.v1", args)
-            self.assertIn("b" * 32, args)
+    def test_single_public_snapshot(self):
+        self.settings.write_text(json.dumps({**self.cfg, "publish_public": True}))
+        publish.publish(self.contents, self.feed)
+        args = self.run.call_args.args[0]
+        self.assertEqual(args[-2], "--path")
+        self.assertFalse(Path(args[-1]).exists())
+        self.assertEqual(self.run.call_args.kwargs["env"]["CLOUDFLARE_ACCOUNT_ID"], "a" * 32)
+        self.assertIn("public.v1", args)
+        self.assertIn("b" * 32, args)

@@ -15,5 +15,15 @@
   ],
   "build": {
     "command": "node cloudflare/build.mjs"
-  }
+  },
+  "ratelimits": [
+    {
+      "name": "PAGE_LIMIT",
+      "namespace_id": "641218",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    }
+  ]
 }

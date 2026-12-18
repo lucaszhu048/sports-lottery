@@ -1,7 +1,6 @@
-"""Optional private snapshot upload. Only a locally pinned, verified deployment may sync."""
+"""Publish the public dashboard snapshot only after explicit opt-in on this collector."""
 
 from datetime import datetime, timezone
-from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -9,9 +8,6 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 import artwork
-from urllib.error import HTTPError
-from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "data" / "cloudflare.json"
@@ -19,33 +15,12 @@ SETTINGS = ROOT / "data" / "cloudflare.json"
 STATUS = ROOT / "data" / "cloudflare-status.txt"
 
 
-class NoFollow(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-def verify_access(host):
-    if not re.fullmatch(r"pitch-lab-private\.[a-z0-9-]+\.workers\.dev", host):
-        raise ValueError("Unexpected Worker hostname")
-    # Ensure Cloudflare Access intercepts unauthenticated requests before publishing.
-    try:
-        with build_opener(NoFollow).open("https://" + host + "/", timeout=12):
-            pass
-    except HTTPError as exc:
-        dest = urlparse(exc.headers.get("Location", ""))
-        if (
-            exc.code in (302, 303, 307, 308)
-            and dest.scheme == "https"
-            and (dest.hostname or "").endswith(".cloudflareaccess.com")
-            and dest.path.startswith("/cdn-cgi/access/login/")
-        ):
-            return
-    raise RuntimeError("Access login redirect not verified. Upload stopped.")
-
-
 def payload(contents, feed):
     if not feed or not contents.get("jc") or not feed.get("matches"):
         raise ValueError("Missing match data")
+    # Never publish custom imports, paid briefs or local runtime configuration.
+    contents = {k: contents[k] for k in ("jc", "epl", "sample") if k in contents}
+    feed = {k: feed[k] for k in ("updated", "matches", "warnings") if k in feed}
     block = artwork.embed("<style>/* artwork */</style><script>const crests = /* crests */ {};")
 
     def encode(value):
@@ -63,13 +38,16 @@ def payload(contents, feed):
 
 def publish(contents, feed):
     cfg = json.loads(SETTINGS.read_text())
+    if cfg.get("publish_public") is not True:
+        raise RuntimeError("Public upload not enabled")
+    if not re.fullmatch(r"pitch-lab-private\.[a-z0-9-]+\.workers\.dev", cfg["hostname"]):
+        raise ValueError("Unexpected Worker hostname")
     for key in ("account_id", "namespace_id"):
         if not re.fullmatch("[0-9a-f]{32}", cfg[key]):
             raise ValueError("Invalid Cloudflare identifier")
     body = payload(contents, feed)
     if not (0 < len(body) <= 25 * 1024 * 1024):
         raise ValueError("Invalid live snapshot")
-    verify_access(cfg["hostname"])
     env = {
         **os.environ,
         "CLOUDFLARE_ACCOUNT_ID": cfg["account_id"],
@@ -78,7 +56,7 @@ def publish(contents, feed):
         "WRANGLER_LOG_PATH": str(SETTINGS.parent / "wrangler-logs") + "/",
     }
     with TemporaryDirectory() as temp:
-        snapshot = Path(temp) / "snapshot.v1"
+        snapshot = Path(temp) / "public.v1"
         snapshot.write_bytes(body)
         subprocess.run(
             [
@@ -86,7 +64,7 @@ def publish(contents, feed):
                 "kv",
                 "key",
                 "put",
-                "snapshot.v1",
+                "public.v1",
                 "--remote",
                 "--namespace-id",
                 cfg["namespace_id"],
@@ -112,7 +90,6 @@ def sync_if_enabled(contents, feed):
         ValueError,
         KeyError,
         TypeError,
-        HTTPException,
         RuntimeError,
         subprocess.SubprocessError,
     ) as exc:
