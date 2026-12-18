@@ -6,6 +6,7 @@ from unittest import TestCase, mock
 from datetime import timedelta
 import subprocess
 from feeds import archive, lottery, football, brief
+import sync
 
 at = lottery.parse_time("2030-06-01 16:00")
 HTML = """<tr class="bet-tb-tr" data-fixtureid="10" data-homesxname="青松队" data-awaysxname="白帆队"
@@ -29,6 +30,16 @@ class SourceTests(TestCase):
             "<td>", '<td><a class="score">0:0</a>'
         )
         self.assertEqual(lottery.parse(closed.encode())[0]["score"], [0, 0])
+
+    @mock.patch("sync.fetch")
+    def test_retry_bad_current_page(self, fetch):
+        invalid = HTML.replace('data-sp="3.20"', 'data-sp="0"').encode()
+        fetch.side_effect = [invalid, HTML.encode()]
+        self.assertEqual(sync.current_schedule(at.date())[0]["hand"], [4.15, 3.2, 1.7])
+        self.assertEqual(fetch.call_args.args[0], lottery.schedule_url(at.date()))
+        fetch.side_effect = [OSError("temporary"), invalid]
+        with self.assertRaises(ValueError):
+            sync.current_schedule(at.date())
 
     def test_invalid_tables(self):
         for markup in ("<html/>", HTML + HTML, HTML.replace('data-sp="3.20"', "")):

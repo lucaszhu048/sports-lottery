@@ -174,14 +174,24 @@ def write_review(csv, feed):
     tmp.replace(path)
 
 
+def current_schedule(today):
+    valid_days = {today.isoformat(), (today + timedelta(days=1)).isoformat()}
+    # A daily table can remain available while the rolling page is updating.
+    for url in (lottery.SOURCE, lottery.schedule_url(today)):
+        try:
+            rows = lottery.parse(fetch(url))
+            if not any(r["day"] in valid_days for r in rows):
+                raise ValueError("竞彩页没有今天或明天的销售记录，保留上次快照")
+            return rows
+        except (OSError, ValueError, KeyError) as error:
+            if url != lottery.SOURCE:
+                raise
+            print("首页暂不可用，改查当日赛程", type(error).__name__, flush=True)
+
+
 def collect(db, now, history_days):
     today = now.date()
-    rows = lottery.parse(fetch(lottery.SOURCE))
-    if not any(
-        r["day"] in {today.isoformat(), (today + timedelta(days=1)).isoformat()}
-        for r in rows
-    ):
-        raise ValueError("竞彩页没有今天或明天的销售记录，保留上次快照")
+    rows = current_schedule(today)
     present = {r["day"] for r in rows}
     errors = []
     for i in range(1, history_days + 1):
