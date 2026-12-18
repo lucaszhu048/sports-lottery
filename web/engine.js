@@ -1,5 +1,6 @@
 'use strict';
 const Engine = (() => {
+  const DC = typeof module !== 'undefined' ? require('./dixon-coles') : DixonColes;
   const fields = 'date,time,league,code,home,away,h,d,a,line,rh,rd,ra,hg,ag'.split(',');
   const sum = (xs) => xs.reduce((a, b) => a + b, 0);
   const normalize = (xs) => xs.map((x) => x / sum(xs));
@@ -92,11 +93,12 @@ const Engine = (() => {
     for (let i = 1; i <= 24; i++) ps.push((ps[i - 1] * rate) / i);
     return normalize(ps);
   }
-  function distribution(rates, line) {
+  function distribution(rates, line, rho = 0) {
     const [a, b] = rates.map(poisson),
       p = [0, 0, 0];
     for (let i = 0; i < a.length; i++)
-      for (let j = 0; j < b.length; j++) p[result(i - j + line)] += a[i] * b[j];
+      for (let j = 0; j < b.length; j++)
+        p[result(i - j + line)] += a[i] * b[j] * (rho ? DC.tau(i, j, rates[0], rates[1], rho) : 1);
     return p;
   }
   function predict(h, a, homeAvg, awayAvg) {
@@ -125,10 +127,18 @@ const Engine = (() => {
   function offer(row, line, odds) {
     const model = row.info.rates ? distribution(row.info.rates, line) : null;
     const base = odds ? market(odds) : null;
-    return { line, odds, model, base, actual: row.done ? result(row.hg - row.ag + line) : null };
+    const dc = odds && row.info.dc ? distribution(row.info.dc.rates, line, row.info.dc.rho) : null;
+    return {
+      line,
+      odds,
+      model,
+      base,
+      ...(dc ? { dc } : {}),
+      actual: row.done ? result(row.hg - row.ag + line) : null,
+    };
   }
   // Version the raw model and experimental formulas together. Never refit a past quote.
-  const version = '0.3.0';
+  const version = '0.4.0';
   const minTraining = 300;
   const calibrate = (p, alpha) => normalize(p.map((v) => v ** alpha));
   function fitPower(past) {
@@ -155,8 +165,34 @@ const Engine = (() => {
   }
 
   // Run this on the whole chronological EPL dataset before applying a season filter.
+  // Fit once per match day, using strictly earlier dates in the same competition.
+  function rollingDC(data) {
+    const leagues = new Map();
+    for (const [date, batch] of data.days) {
+      const fits = new Map();
+      for (const r of batch) {
+        if (!leagues.has(r.league)) leagues.set(r.league, []);
+        if (!fits.has(r.league)) {
+          const past = leagues.get(r.league);
+          const start = new Date(Date.parse(date) - DC.lookback * 86400000)
+            .toISOString()
+            .slice(0, 10);
+          while (past.length && past[0][0] < start) past.shift();
+          fits.set(r.league, DC.fit(past, date));
+        }
+        const estimate = fits.get(r.league)?.(r.home, r.away);
+        if (!estimate) continue;
+        r.info.dc = estimate;
+        for (const o of r.offers)
+          if (o.odds) o.dc = distribution(estimate.rates, o.line, estimate.rho);
+      }
+      for (const r of batch)
+        if (r.done) leagues.get(r.league).push([date, r.home, r.away, +r.hg, +r.ag]);
+    }
+    return data;
+  }
   function epl(csv) {
-    const data = run(csv),
+    const data = rollingDC(run(csv)),
       seasons = new Map(),
       past = [];
     for (const r of data.rows) {
@@ -215,7 +251,9 @@ const Engine = (() => {
         const saved = m.quoteAt && m.prediction;
         if (!saved || !odds) {
           // Legacy snapshots store only rates. No retrospective experimental outputs.
-          r.offers.push(offer(r, line, odds));
+          const legacy = offer(r, line, odds);
+          delete legacy.dc;
+          r.offers.push(legacy);
           continue;
         }
         const o = saved.offers.find((x) => x.line === line);
@@ -393,6 +431,7 @@ const Engine = (() => {
     freeze,
     restore,
     epl,
+    rollingDC,
     fields,
     parse,
     run,

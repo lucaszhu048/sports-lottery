@@ -4,7 +4,7 @@ const source = (name) => readFileSync(new URL('../web/' + name, import.meta.url)
 const marker =
   '<script>const crests = /* crests */ {}; const datasets = /* datasets */; const feed = /* feed */;</script>';
 let page = source('index.html').replace(marker, '').replace('/* artwork */', '');
-for (const name of ['theme.css', 'engine.js', 'feed.js', 'app.js']) {
+for (const name of ['theme.css', 'dixon-coles.js', 'engine.js', 'feed.js', 'app.js']) {
   page = page.replace('<!-- ' + name + ' -->', () => source(name));
 }
 const parts = page.split('</head>');

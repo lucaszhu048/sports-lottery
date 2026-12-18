@@ -104,7 +104,7 @@ def build(sample_only=False):
 def render(contents, target, feed):
     web = ROOT / "web"
     html = (web / "index.html").read_text()
-    for name in ("theme.css", "engine.js", "feed.js", "app.js"):
+    for name in ("theme.css", "dixon-coles.js", "engine.js", "feed.js", "app.js"):
         html = html.replace("<!-- " + name + " -->", (web / name).read_text())
     html = artwork.embed(html)
     html = html.replace(

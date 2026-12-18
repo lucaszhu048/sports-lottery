@@ -1,4 +1,4 @@
-"""Update the local V0.3 snapshot once, or run a private preview with periodic refresh."""
+"""Update the local V0.4 snapshot once, or run a private preview with periodic refresh."""
 
 import argparse
 import csv
@@ -39,10 +39,14 @@ def enrich(rows, now):
         and r["league"] in football.LEAGUES
         and all(t in football.TEAMS for t in (r["home"], r["away"]))
     ]
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=365)
     jobs = {
         (r["league"], month)
         for r in active
-        for month in football.months(datetime.fromisoformat(r["kickoff"]))
+        for month in football.months(
+            datetime.fromisoformat(r["kickoff"]),
+            start if football.LEAGUES[r["league"]] in football.DOMESTIC else None,
+        )
     }
     cache = DATA / "scoreboards"
     cache.mkdir(exist_ok=True)
@@ -52,14 +56,19 @@ def enrich(rows, now):
         slug = football.LEAGUES[league]
         path = cache / (slug + "-" + month + ".json")
         url = football.ESPN + slug + "/scoreboard?dates=" + month
-        past = month < now.strftime("%Y%m")
+        past = month < (now - timedelta(days=2)).strftime("%Y%m")
         if past and path.exists():
-            return football.events(path.read_bytes())
+            try:
+                return football.events(path.read_bytes())
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
         try:
             raw = fetch(url)
             events = football.events(raw)
-            if past and events:
-                path.write_bytes(raw)
+            if past and all(e["score"] is not None for e in events):
+                temp = path.with_suffix(".tmp")
+                temp.write_bytes(raw)
+                temp.replace(path)
             return events
         except Exception as e:
             print("跳过外部数据", slug, month, str(e), flush=True)
@@ -91,6 +100,11 @@ def enrich(rows, now):
             extra["news"] = None
         requests.append(
             dict(
+                league=football.LEAGUES[r["league"]],
+                domestic=football.LEAGUES[r["league"]] in football.DOMESTIC,
+                recentFrom=list(football.months(datetime.fromisoformat(r["kickoff"])))[
+                    -1
+                ],
                 history=extra.pop("history"),
                 teams=extra.pop("teams"),
                 date=now.date().isoformat(),

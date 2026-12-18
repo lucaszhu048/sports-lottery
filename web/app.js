@@ -135,15 +135,24 @@ let mode = 'all',
   testMode = 'normal',
   testMethod = 'model',
   query = '';
-const methods = { model: '原始模型', base: '市场基准', blend: '融合实验', calibrated: '校准实验' };
+const methods = {
+  model: '原始模型',
+  base: '市场基准',
+  blend: '融合实验',
+  calibrated: '校准实验',
+  dc: 'DC 实验',
+};
 const experiments = () =>
   ['jc', 'epl'].includes(source)
     ? [
+        ['dc', methods.dc],
         ['blend', methods.blend],
         ['calibrated', methods.calibrated],
       ]
     : [];
 function experimentNote(key) {
+  if (key === 'dc')
+    return 'Dixon–Coles 根据此前 365 天的同联赛赛果估算攻防实力和主场优势，近期比赛权重更高，并修正 0:0、1:0、0:1、1:1 的概率。';
   if (key === 'blend')
     return '融合实验采用 80% 市场概率和 20% 原始模型，权重固定，尚未证实优于市场。';
   if (key === 'calibrated')
@@ -511,7 +520,11 @@ function forecast(r) {
     note = hint(
       r.live && !r.live.quoteAt
         ? '未留存赛前预测，以下赔率不计入模型成绩。'
-        : '赛前样本不足或未匹配，暂无模型预测。',
+        : o.dc
+          ? '原始模型样本不足，可在下方查看 DC 实验。'
+          : r.live?.extra
+            ? '已匹配赛事，同赛事历史样本不足，仅展示市场概率。'
+            : '赛前样本不足或未匹配，暂无模型预测。',
     );
   else if (!o.base) note = hint('此玩法按比分分布模拟，未参与组合和回测。');
   const chart = series ? probabilities(series, labels, r) : '';
@@ -519,7 +532,7 @@ function forecast(r) {
   const row = (title, values) =>
     `<div class="metric"><span>${title}</span>${values.map((x) => `<b>${x}</b>`).join('')}</div>`;
   const comparison = o.base
-    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${o.blend ? row('融合实验', o.blend.map(pct)) : ''}${o.calibrated ? row('校准实验', o.calibrated.map(pct)) : ''}${ref ? row('国际概率', E.market(ref.latest).map(pct)) : ''}</div>`
+    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${o.dc ? row('DC 实验', o.dc.map(pct)) : ''}${o.blend ? row('融合实验', o.blend.map(pct)) : ''}${o.calibrated ? row('校准实验', o.calibrated.map(pct)) : ''}${ref ? row('国际概率', E.market(ref.latest).map(pct)) : ''}</div>`
     : '';
   const provenance = r.live?.quoteAt
     ? r.live.prediction
@@ -528,6 +541,18 @@ function forecast(r) {
     : '';
   const extra =
     provenance +
+    (o.dc && r.info.dc
+      ? experimentNote('dc') +
+        ' 拟合样本 ' +
+        r.info.dc.n +
+        ' 场，主客队各 ' +
+        r.info.dc.games.join(' / ') +
+        ' 场。预计进球 ' +
+        r.info.dc.rates.map(num).join(' / ') +
+        '，低比分相关参数 ρ = ' +
+        r.info.dc.rho.toFixed(3) +
+        '。'
+      : '') +
     (o.blend ? experimentNote('blend') : '') +
     (o.fit
       ? experimentNote('calibrated') + ' 本次使用 ' + o.fit.n + ' 场，指数 ' + o.fit.alpha + '。'
@@ -548,7 +573,7 @@ function strength(r) {
  ${stat(elo(0), 'Elo 评分', elo(1))}
  ${stat(num(info.rates?.[0]), '预期进球', num(info.rates?.[1]))}
  ${stat(info.games[0], '历史场次', info.games[1])}
- <p class="sub mt">${r.live ? '取采集日前近三个月同赛事已完赛记录。' : '仅使用此前日期的同联赛赛果。'}预期进球为模型估计。</p></section>`;
+ <p class="sub mt">${r.live ? '原始模型取开球月及前两个月已知的同赛事赛果。' : '仅使用此前日期的同联赛赛果。'}预期进球为模型估计。</p></section>`;
 }
 function scores(r) {
   let chart = '<div class="empty">历史样本不足，暂无比分分布</div>';
@@ -687,7 +712,7 @@ function emptyPairs(eligible) {
   const priced = eligible.filter((r) =>
     r.offers.some((o) => o.odds && (mode === 'all' || (mode === 'hand') === !!o.line)),
   );
-  if (['blend', 'calibrated'].includes(basis) && priced.length >= 2)
+  if (['dc', 'blend', 'calibrated'].includes(basis) && priced.length >= 2)
     return '当前玩法可用的' + methods[basis] + '记录不足两场，可切换概率来源。';
   if (basis === 'model' && priced.length >= 2)
     return '该玩法有模型预测的场次不足两场，可切换到「优先模型，缺失用市场」。';
@@ -937,7 +962,8 @@ function renderBacktest() {
     $('body').insertAdjacentHTML(
       'beforeend',
       empty(
-        '没有可比样本。需要已完赛、有对应三项赔率、主客队此前各有至少 5 场同联赛记录的比赛。' +
+        (testMethod === 'dc' ? 'DC 实验至少需要此前 60 场同联赛比赛，且双方各有 5 场。' : '') +
+          '没有可比样本。需要已完赛、有对应三项赔率、主客队此前各有至少 5 场同联赛记录的比赛。' +
           (source === 'epl'
             ? '内置英超数据只包含普通胜平负赔率。'
             : '可切换至英超历史赛程或导入完整历史 CSV。'),
@@ -1099,6 +1125,11 @@ function renderBacktest() {
           '比较负',
           '校准样本',
           '校准指数',
+          'DC 样本',
+          'DC 主队进球率',
+          'DC 客队进球率',
+          'DC 相关参数',
+          'DC 截止日（不含）',
         ],
         ...b.items.map((x) => [
           x.row.date,
@@ -1117,6 +1148,11 @@ function renderBacktest() {
           ...x[testMethod],
           x.fit?.n,
           x.fit?.alpha,
+          x.row.info.dc?.n,
+          x.row.info.dc?.rates[0],
+          x.row.info.dc?.rates[1],
+          x.row.info.dc?.rho,
+          x.row.info.dc?.cutoff,
         ]),
       ]),
     ),
@@ -1175,7 +1211,7 @@ function manage() {
         : '这是离线研究版，不自动更新赛程。切换数据集不会合并历史记录。要分析新赛程，请将同一联赛的历史比分与新比赛放入同一个 CSV 文件。',
     ) +
     '</div></div>' +
-    '<div class="card pad mt"><h2>方法与限制</h2><details open><summary>市场概率与模型概率如何得到？</summary><p>市场基准取三项赔率的倒数再归一化。模型先计算带主场优势的 Elo 评分，再结合按每场 0.95 衰减的近期进失球和联赛均值，估计两队进球率。以独立泊松分布生成 0–24 球的比分矩阵，按净胜球加主队让球数汇总。未使用任何赔率训练模型。</p></details>' +
+    '<div class="card pad mt"><h2>方法与限制</h2><details open><summary>市场概率与模型概率如何得到？</summary><p>市场基准取三项赔率的倒数再归一化。模型先计算带主场优势的 Elo 评分，再结合按每场 0.95 衰减的近期进失球和联赛均值，估计两队进球率。以独立泊松分布生成 0–24 球的比分矩阵，按净胜球加主队让球数汇总。原始模型与 DC 实验均不使用赔率拟合。DC 实验按联赛独立估计攻防参数，历史赛果的权重每 150 天减半。融合实验单独使用市场概率。</p></details>' +
     '<details><summary>回测如何避免使用未来赛果？</summary><p>先预测同一天的所有比赛，之后才更新双方实力和联赛均值。选择某个赛季只改变评估窗口，沿用之前的历史。每队至少 5 场才生成模型概率。首次预测的参数为预设值，未单独做概率再校准。无赔率场次仅更新历史，不参与对照。</p></details>' +
     '<details><summary>还存在哪些局限？</summary><p>对赔率没有精确采集时间，无法重建特定开售时点。未纳入首发、伤停、新闻和跨联赛实力。单场理论期望与组合理论期望都依赖概率估计。历史模拟不能保证未来收益。</p></details></div>';
   click('save', () => download(source + '.csv', datasets[source]));
@@ -1445,11 +1481,13 @@ function restoreRefresh() {
   if (data.rows.some((r) => seasonOf(r) === view.season)) season = view.season;
   const validPage = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
   reviewPage = validPage(view.reviewPage);
-  if (['model', 'blend', 'calibrated'].includes(view.testMethod)) testMethod = view.testMethod;
+  if (['model', 'dc', 'blend', 'calibrated'].includes(view.testMethod))
+    testMethod = view.testMethod;
   if (!data.days.has(view.date)) return;
   chooseDay(view.date);
   if (['all', 'hand', 'normal'].includes(view.mode)) mode = view.mode;
-  if (['base', 'model', 'auto', 'blend', 'calibrated'].includes(view.basis)) basis = view.basis;
+  if (['base', 'model', 'auto', 'dc', 'blend', 'calibrated'].includes(view.basis))
+    basis = view.basis;
   if (['prob', 'ev', 'odds'].includes(view.sort)) sort = view.sort;
   comboPage = validPage(view.comboPage);
   savedOnly = view.savedOnly === true;

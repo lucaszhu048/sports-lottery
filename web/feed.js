@@ -181,6 +181,7 @@ function dailyReport(rows) {
           o.base.map(pct).join(' / ') +
           ' · 模型 ' +
           (o.model ? o.model.map(pct).join(' / ') : '样本或数据不足') +
+          (o.dc ? ' · DC 实验 ' + o.dc.map(pct).join(' / ') : '') +
           (o.blend ? ' · 融合实验 ' + o.blend.map(pct).join(' / ') : '') +
           (o.calibrated ? ' · 校准实验 ' + o.calibrated.map(pct).join(' / ') : ''),
       );
