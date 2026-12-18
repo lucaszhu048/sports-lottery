@@ -46,7 +46,22 @@ function contextPanel(r, panel) {
       ? extra.form
           .map((games, i) => {
             const name = [r.home, r.away][i];
-            return `<section class="card pad"><h2 class="club">${badge(name)}${esc(name)}</h2><p class="sub">同赛事近五场 · ${esc(extra.names[i])}</p>
+            const venue = extra.venue?.[i];
+            const record =
+              venue && venue.some(Boolean)
+                ? '<p class="sub">' +
+                  (i ? '客场' : '主场') +
+                  '近 ' +
+                  venue.reduce((a, b) => a + b, 0) +
+                  ' 场 · ' +
+                  venue[0] +
+                  ' 胜 ' +
+                  venue[1] +
+                  ' 平 ' +
+                  venue[2] +
+                  ' 负</p>'
+                : '';
+            return `<section class="card pad"><h2 class="club">${badge(name)}${esc(name)}</h2><p class="sub">同赛事近五场 · ${esc(extra.names[i])}</p>${record}
        ${
          [...games]
            .reverse()
@@ -93,7 +108,7 @@ function contextPanel(r, panel) {
  <div class="formline"><span>采集赔率</span><b>${formatPrices(ref.latest)}</b></div>
  <div class="formline"><span>归一化概率</span><b>${E.market(ref.latest).map(pct).join(' / ')}</b></div>`
      : empty('无完整国际三项报价')
- }</section></div>`;
+ }${internationalPanel(m)}</section></div>`;
 }
 function reviewPanel(scope, assessedCount) {
   const all = Engine.marketReview(scope, testMode);
@@ -139,11 +154,11 @@ function reviewPanel(scope, assessedCount) {
     finished.length +
     ' 场，当前玩法有' +
     methods[testMethod] +
-    '记录 ' +
+    '记录且可与原始模型比较的有 ' +
     assessedCount +
     ' 场。' +
     coverage +
-    '赛后补录只展示比分。二场复盘要求两场在同一次采集时均未截止。</p></div>' +
+    '赛后补录只展示比分。下方模型对比仅计入最后一次赛前采集时间相同的二场组合，和上方首批跟踪分开统计。</p></div>' +
     (body
       ? table(
           ['销售日与场次', '赛果', '最后赛前采集', methods[testMethod] + ' · 胜 / 平 / 负', '状态'],
@@ -158,7 +173,7 @@ function dailyReport(rows) {
   const report = [
     '球场实验室 · 销售日 ' + date,
     '数据采集 ' + feed.updated + ' · 北京时间',
-    '来源为 500 彩票网第三方页面与 ESPN。仅作研究。未核实首发、伤停及战意。',
+    '来源为 500 彩票网第三方页面、ESPN 与 Football-Data。仅作研究。未核实首发、伤停及战意。',
   ];
   for (const r of rows) {
     const m = r.live;
@@ -181,6 +196,8 @@ function dailyReport(rows) {
           o.base.map(pct).join(' / ') +
           ' · 模型 ' +
           (o.model ? o.model.map(pct).join(' / ') : '样本或数据不足') +
+          (o.consensus ? ' · 国际均价 ' + o.consensus.map(pct).join(' / ') : '') +
+          (o.panel ? ' · 四家等权 ' + o.panel.map(pct).join(' / ') : '') +
           (o.dc ? ' · DC 实验 ' + o.dc.map(pct).join(' / ') : '') +
           (o.blend ? ' · 融合实验 ' + o.blend.map(pct).join(' / ') : '') +
           (o.calibrated ? ' · 校准实验 ' + o.calibrated.map(pct).join(' / ') : ''),
@@ -201,4 +218,162 @@ function dailyReport(rows) {
     }
   }
   return report.join('\n');
+}
+function evidence(r, o) {
+  const main = o.model || o.base;
+  const top = E.indexMax(main);
+  const label = E.labels(o.line)[top];
+  const signals = [];
+  const views = [
+    ['竞彩', o.base],
+    ['原始模型', o.model],
+    ['DC', o.dc],
+    ['国际均价', o.consensus],
+  ].filter(([, p]) => p);
+  if (views.length > 1) {
+    const against = views.filter(([, p]) => E.indexMax(p) !== top);
+    signals.push(
+      against.length
+        ? against.map(([k, p]) => k + ' 首选' + E.labels(o.line)[E.indexMax(p)]).join('，')
+        : views.length + ' 种方法首选一致',
+    );
+  }
+  if (!o.model) signals.push('缺少原始模型样本');
+  if (o.consensus) {
+    const gap = 100 * (o.consensus[top] - o.base[top]);
+    signals.push(
+      '国际均价对' +
+        label +
+        '的估计' +
+        (Math.abs(gap) < 0.05
+          ? '与竞彩接近'
+          : '比竞彩' + (gap > 0 ? '高' : '低') + Math.abs(gap).toFixed(1) + ' 个百分点'),
+    );
+  }
+  if (o.panel)
+    signals.push(
+      '国际均价首选' +
+        E.labels(0)[E.indexMax(o.consensus)] +
+        '，四家中 ' +
+        o.agree +
+        ' 家首选相同，概率极差 ' +
+        (o.spread * 100).toFixed(1) +
+        ' 个百分点',
+    );
+  const initial = r.live.changes?.find(([, n, l, h]) => (o.line ? l === o.line && h : n));
+  if (initial) {
+    const delta = 100 * (o.base[top] - E.market(initial[o.line ? 3 : 1])[top]);
+    if (Math.abs(delta) >= 0.05)
+      signals.push(
+        (Math.abs(delta) >= 5 ? '变动较大，' : '') +
+          '竞彩对' +
+          label +
+          '较首次记录' +
+          (delta > 0 ? '上升' : '下降') +
+          Math.abs(delta).toFixed(1) +
+          ' 个百分点',
+      );
+  }
+  if (!signals.length) return '';
+  return '<p class="sub mt evidence">' + esc(signals.join('。')) + '。</p>';
+}
+function internationalPanel(m) {
+  const data = m.international;
+  const labels = { B365: 'Bet365', BW: 'Bet&Win', BFD: 'Betfred', BV: 'BetVictor' };
+  if (!data && !m.internationalChanges?.length) return '';
+  const line = (name, prices) =>
+    '<div class="formline"><span>' + esc(name) + '</span><b>' + formatPrices(prices) + '</b></div>';
+  return (
+    '<div class="change"><h2>国际市场均价</h2>' +
+    (data
+      ? '<p class="sub">Football-Data · ' +
+        timeStamp(data.at) +
+        ' 获取，报价按批次更新。</p>' +
+        line('市场均价', data.avg) +
+        Object.entries(labels)
+          .map(([k, name]) => line(name, data.books[k]))
+          .join('')
+      : '<p class="sub">最后一轮没有匹配报价。</p>') +
+    (m.internationalChanges?.length
+      ? '<details><summary>首次及均价变化 · ' +
+        m.internationalChanges.length +
+        ' 次</summary>' +
+        [...m.internationalChanges]
+          .reverse()
+          .map(([at, prices]) => line(at.slice(5, 16).replace('T', ' '), prices))
+          .join('') +
+        '</details>'
+      : '') +
+    '</div>'
+  );
+}
+
+function studyPanel(scope) {
+  const report = E.study(scope, testMode, testMethod);
+  const stats = report.single;
+  const statsTable = (title, items) =>
+    items.length
+      ? table(
+          [title, '场次', '命中率', 'Log Loss'],
+          items
+            .map(
+              (x) =>
+                '<tr><td>' +
+                esc(x.label) +
+                '</td><td>' +
+                x.n +
+                '</td><td>' +
+                exact(x.accuracy) +
+                '</td><td>' +
+                x.loss.toFixed(4) +
+                '</td></tr>',
+            )
+            .join(''),
+        )
+      : '<p class="sub">等待已封存的比赛结算。</p>';
+  const rows = report.thresholds
+    .map(
+      (t) =>
+        '<tr><td>' +
+        (t.min ? '每场 ≥ ' + t.min + '%' : '不限') +
+        '</td><td>' +
+        t.n +
+        '</td><td>' +
+        t.pending +
+        '</td><td>' +
+        t.hits +
+        '</td><td>' +
+        exact(t.n ? t.prob / t.n : null) +
+        '</td><td>' +
+        exact(t.n ? t.hits / t.n : null) +
+        '</td></tr>',
+    )
+    .join('');
+  const base = E.study(scope, testMode, 'base');
+  const comparison = table(
+    ['每场门槛', '已结算', '待赛果', '两场全中', '平均预测', '命中率'],
+    rows,
+  );
+  const timing = report.times.map((x) => ({ ...x, label: '提前 ' + x.label + ' 小时' }));
+  if (stats) timing.push({ ...stats, label: '最后一轮' });
+  return (
+    '<section class="card mt pad study"><h2>赛前跟踪 · ' +
+    methods[testMethod] +
+    '</h2><p class="sub">最后一轮有 ' +
+    (stats?.n || 0) +
+    ' 场已结算，命中率 ' +
+    exact(stats?.accuracy) +
+    '。竞彩市场同期封存 ' +
+    (base.single?.n || 0) +
+    ' 场。各组样本可能不同。只统计已存档的概率。</p>' +
+    '<details><summary>二场门槛对照 · ' +
+    report.thresholds[0].n +
+    ' 天已结算</summary><p class="sub">销售日北京时间 12 点起，固定首个至少两场有存档的批次。按当前方法取前两场，缺赛果不替补。门槛分别用于每一场，联合概率假设两场独立。</p>' +
+    comparison +
+    '</details>' +
+    '<details><summary>按联赛和距截止时间查看</summary><p class="sub">同一比赛每个时点只计一次，取目标时点及此前 90 分钟内最近的记录。各时点的可用场次可能不同。</p>' +
+    statsTable('距销售截止', timing) +
+    statsTable('联赛', report.leagues) +
+    '</details></section>'
+  );
 }

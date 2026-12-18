@@ -15,6 +15,8 @@ function review(rows, updated) {
     methods: {},
     coverage: {
       open: active.length,
+      consensus: active.filter((r) => r.offers.some((o) => o.consensus)).length,
+      panel: active.filter((r) => r.offers.some((o) => o.panel)).length,
       matched: active.filter((r) => r.live.extra).length,
       original: active.filter((r) => r.offers.some((o) => o.odds && o.model)).length,
       dc: active.filter((r) => r.offers.some((o) => o.dc)).length,
@@ -29,7 +31,17 @@ function review(rows, updated) {
     summary.settled = priced.length;
     summary.marketAll = E.marketReview(rows, mode);
     summary.frozen = priced.filter((r) => r.live.prediction?.version === E.version).length;
-    for (const method of ['model', 'dc', 'blend', 'calibrated']) {
+    const methods = [
+      'model',
+      'dc',
+      'blend',
+      'calibrated',
+      ...(mode === 'normal' ? E.internationalKeys : []),
+    ];
+    summary.studies = Object.fromEntries(
+      ['base', ...methods].map((key) => [key, E.study(rows, mode, key)]),
+    );
+    for (const method of methods) {
       const result = E.backtest(rows, mode, method);
       const entry = (summary[method] = { n: result.items.length });
       for (const key of new Set(['model', 'base', method])) {

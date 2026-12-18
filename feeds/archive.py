@@ -30,14 +30,14 @@ def record(db, rows, at):
         elif (
             not r["closed"]
             and r["score"] is None
-            and at < datetime.fromisoformat(r["end"])
+            and at < min(datetime.fromisoformat(r[k]) for k in ("end", "kickoff"))
             and (r["normal"] or r["hand"])
         ):
             phase = "pre"
         else:
             phase = "closed"
-        if phase != "pre" and "prediction" in r:
-            r = {k: v for k, v in r.items() if k != "prediction"}
+        if phase != "pre":
+            r = {k: v for k, v in r.items() if k not in ("prediction", "international")}
         db.execute(
             "INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?)",
             (
@@ -53,6 +53,10 @@ def record(db, rows, at):
 
 def snapshot(db, now, *, allow_empty=False):
     table = {}
+    # Lock each sales day's first shared archived batch from noon Beijing time.
+    batches = {}
+    invalid = set()
+
     for day, code, fid, at, phase, payload in db.execute(
         "SELECT * FROM observations WHERE at<=? ORDER BY at,rowid", (now.isoformat(),)
     ):
@@ -61,12 +65,37 @@ def snapshot(db, now, *, allow_empty=False):
         # A replacement or reschedule cannot inherit a forecast for another event.
         signature = (fid, row["kickoff"], row["home"], row["away"], row["league"])
         if key not in table or table[key]["id"] != signature:
-            table[key] = dict(id=signature, changes=[])
+            if key in table and table[key].get("batch"):
+                invalid.add(day)
+            table[key] = dict(
+                id=signature, changes=[], checkpoints={}, internationalChanges=[]
+            )
         slot = table[key]
         if phase == "pre" and "score" not in slot:
             quote = [row["normal"], row["line"], row["hand"]]
             if not slot["changes"] or slot["changes"][-1][1:] != quote:
                 slot["changes"].append([at, *quote])
+            intl = row.get("international")
+            if intl:
+                track = slot["internationalChanges"]
+                if not track or track[-1][1] != intl["avg"]:
+                    track.append([at, intl["avg"]])
+            if row.get("prediction"):
+                frozen = dict(at=at, offers=row["prediction"]["offers"])
+                lead = (
+                    datetime.fromisoformat(row["end"]) - datetime.fromisoformat(at)
+                ).total_seconds()
+                for hours in (24, 6, 1):
+                    # Closest available record on or before the target, never after.
+                    if 0 <= lead - hours * 3600 <= 5400:
+                        slot["checkpoints"][str(hours)] = frozen
+                if at[:10] == day and at[11:16] >= "12:00":
+                    batch = batches.get(day)
+                    if not batch or (batch["at"] != at and batch["n"] < 2):
+                        batch = batches[day] = dict(at=at, n=0)
+                    if batch["at"] == at:
+                        slot["batch"] = frozen
+                        batch["n"] += 1
             slot.update(pre=row, at=at)
         if phase == "result":
             slot["score"] = row["score"]
@@ -106,6 +135,13 @@ def snapshot(db, now, *, allow_empty=False):
             if slot["phase"] == "pre" and now.isoformat() < row["end"]
             else "closed",
             changes=slot["changes"],
+            international=slot.get("pre", {}).get("international"),
+            internationalChanges=slot["internationalChanges"],
+            checkpoints=slot["checkpoints"],
+            batch=slot.get("batch")
+            if row["day"] not in invalid
+            and slot.get("batch", {}).get("at") == batches.get(row["day"], {}).get("at")
+            else None,
             extra=row.get("extra"),
             info=row.get("info"),
             prediction=slot.get("pre", {}).get("prediction"),

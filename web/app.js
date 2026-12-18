@@ -129,6 +129,7 @@ let source = datasets.jc ? 'jc' : datasets.epl ? 'epl' : 'sample',
 let mode = 'all',
   basis = 'auto',
   sort = 'prob',
+  minimum = 0,
   comboPage = 0,
   reviewPage = 0,
   season = 'all',
@@ -141,16 +142,25 @@ const methods = {
   blend: '融合实验',
   calibrated: '校准实验',
   dc: 'DC 实验',
+  consensus: '国际均价',
+  panel: '四家等权',
 };
-const experiments = () =>
+const experiments = (marketMode) =>
   ['jc', 'epl'].includes(source)
     ? [
+        ...(source === 'jc' && marketMode !== 'hand'
+          ? E.internationalKeys.map((k) => [k, methods[k]])
+          : []),
         ['dc', methods.dc],
         ['blend', methods.blend],
         ['calibrated', methods.calibrated],
       ]
     : [];
 function experimentNote(key) {
+  if (key === 'consensus')
+    return '国际均价取 Football-Data 赛前批次的平均赔率，按倒数归一化。仅覆盖已匹配的普通胜平负，报价可能早于采集时间。';
+  if (key === 'panel')
+    return '四家等权先将每家胜平负赔率换算为概率，再取平均。四家缺一不计算，仅用于普通胜平负。';
   if (key === 'dc')
     return 'Dixon–Coles 根据此前 365 天的同联赛赛果估算攻防实力和主场优势，近期比赛权重更高，并修正 0:0、1:0、0:1、1:1 的概率。';
   if (key === 'blend')
@@ -179,6 +189,7 @@ function load(key) {
   testMode = 'normal';
   testMethod = 'model';
   sort = 'prob';
+  minimum = 0;
 }
 function chooseDay(d) {
   date = d;
@@ -277,6 +288,7 @@ function render() {
         mode,
         basis,
         sort,
+        minimum,
         comboPage,
         season,
         testMode,
@@ -532,7 +544,7 @@ function forecast(r) {
   const row = (title, values) =>
     `<div class="metric"><span>${title}</span>${values.map((x) => `<b>${x}</b>`).join('')}</div>`;
   const comparison = o.base
-    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${o.dc ? row('DC 实验', o.dc.map(pct)) : ''}${o.blend ? row('融合实验', o.blend.map(pct)) : ''}${o.calibrated ? row('校准实验', o.calibrated.map(pct)) : ''}${ref ? row('国际概率', E.market(ref.latest).map(pct)) : ''}</div>`
+    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${o.dc ? row('DC 实验', o.dc.map(pct)) : ''}${o.blend ? row('融合实验', o.blend.map(pct)) : ''}${o.calibrated ? row('校准实验', o.calibrated.map(pct)) : ''}${o.consensus ? row('国际均价', o.consensus.map(pct)) : ''}${o.panel ? row('四家等权', o.panel.map(pct)) : ''}${ref ? row('单家对照', E.market(ref.latest).map(pct)) : ''}</div>`
     : '';
   const provenance = r.live?.quoteAt
     ? r.live.prediction
@@ -541,6 +553,11 @@ function forecast(r) {
     : '';
   const extra =
     provenance +
+    (r.live?.quoteAt
+      ? ' 竞彩首选概率较首次记录变动至少 5 个百分点时提示变动较大。分歧和变价不调整预测。'
+      : '') +
+    (o.consensus ? experimentNote('consensus') : '') +
+    (o.panel ? experimentNote('panel') : '') +
     (o.dc && r.info.dc
       ? experimentNote('dc') +
         ' 拟合样本 ' +
@@ -557,8 +574,8 @@ function forecast(r) {
     (o.fit
       ? experimentNote('calibrated') + ' 本次使用 ' + o.fit.n + ' 场，指数 ' + o.fit.alpha + '。'
       : '');
-  const method = `<details class="method"><summary>${icon('info', 16)}概率说明${icon('chevron', 14)}</summary><p>${o.model ? '模型结合 Elo 和近期进失球，用泊松分布计算各比分的概率。' : ''}市场概率由三项赔率取倒数后归一化。${ref ? '国际概率来自 ' + esc(ref.provider) + ' 的同场胜平负报价。' : ''}${r.live?.quoteAt ? ' 赛前采集于 ' + timeStamp(r.live.quoteAt) + '。' : ''}${extra}</p></details>`;
-  return `<div class="card pad prediction"><div class="between"><h2>${o.model ? '赛果预测' : o.base ? '市场概率' : '赛果分析'}${series ? `<small>${o.model ? '模型估算' : '赔率换算'}</small>` : ''}</h2>${pick}</div>${chart}${note}${comparison}${method}</div>
+  const method = `<details class="method"><summary>${icon('info', 16)}概率说明${icon('chevron', 14)}</summary><p>${o.model ? '模型结合 Elo 和近期进失球，用泊松分布计算各比分的概率。' : ''}市场概率由三项赔率取倒数后归一化。${ref ? '单家对照来自 ' + esc(ref.provider) + ' 的同场胜平负报价。' : ''}${r.live?.quoteAt ? ' 赛前采集于 ' + timeStamp(r.live.quoteAt) + '。' : ''}${extra}</p></details>`;
+  return `<div class="card pad prediction"><div class="between"><h2>${o.model ? '赛果预测' : o.base ? '市场概率' : '赛果分析'}${series ? `<small>${o.model ? '模型估算' : '赔率换算'}</small>` : ''}</h2>${pick}</div>${chart}${note}${r.live?.quoteAt && o.base ? evidence(r, o) : ''}${comparison}${method}</div>
  <div class="split">${scores(r)}${strength(r)}</div>`;
 }
 function strength(r) {
@@ -712,7 +729,7 @@ function emptyPairs(eligible) {
   const priced = eligible.filter((r) =>
     r.offers.some((o) => o.odds && (mode === 'all' || (mode === 'hand') === !!o.line)),
   );
-  if (['dc', 'blend', 'calibrated'].includes(basis) && priced.length >= 2)
+  if ([...E.internationalKeys, 'dc', 'blend', 'calibrated'].includes(basis) && priced.length >= 2)
     return '当前玩法可用的' + methods[basis] + '记录不足两场，可切换概率来源。';
   if (basis === 'model' && priced.length >= 2)
     return '该玩法有模型预测的场次不足两场，可切换到「优先模型，缺失用市场」。';
@@ -721,7 +738,8 @@ function emptyPairs(eligible) {
 function combos() {
   const signature = statusSignature();
   const eligible = source === 'jc' ? day.filter((r) => currentStatus(r) === '赛前') : day;
-  const results = E.pairs(eligible, mode, basis, sort);
+  const results = E.pairs(eligible, mode, basis, sort, minimum);
+  const below = !results.length && minimum && E.pairs(eligible, mode, basis, sort).length;
   comboPage = Math.min(comboPage, Math.max(0, Math.ceil(results.length / 20) - 1));
   const src = (c) => (basis === 'auto' ? (c.o.model ? '模型' : '市场') : methods[basis]);
   const leg = (c) =>
@@ -758,10 +776,16 @@ function combos() {
         ['auto', '优先模型，缺失用市场'],
         ['model', '仅模型概率'],
         ['base', '仅市场概率'],
-        ...experiments(),
+        ...experiments(mode),
       ],
       basis,
       '概率来源',
+    ) +
+    select(
+      'minimum',
+      E.floors.map((v) => [v, v ? '每场 ≥ ' + v + '%' : '每场不限']),
+      minimum,
+      '每场最低概率',
     ) +
     select(
       'sort',
@@ -800,6 +824,7 @@ function combos() {
     controls +
     hint(
       (source === 'jc' ? '有效赛前场次 ' + eligible.length + ' 场，' : '') +
+        (minimum ? '两场各自的所选结果概率均须达到 ' + minimum + '%，' : '') +
         '共 <b>' +
         results.length.toLocaleString() +
         ' 种</b>组合。联合概率假定两场比赛相互独立，实际可能存在关联。' +
@@ -808,16 +833,30 @@ function combos() {
     '<div class="card mt pairs">' +
     (view
       ? table(['排名', '第一场', '第二场', '联合概率', '组合赔率', '平衡概率', '理论期望'], view)
-      : empty(emptyPairs(eligible))) +
+      : empty(
+          below
+            ? '当日暂无符合条件的组合。没有两场同时达到 ' + minimum + '% 的门槛。'
+            : emptyPairs(eligible),
+        )) +
     pagination(results.length, comboPage) +
     '</div><p class="sub mt">仅计入赔率完整的玩法。理论期望 = 联合概率 × 组合赔率 − 1。</p>';
+  ctrl('minimum', (v) => {
+    minimum = Number(v);
+    comboPage = 0;
+    combos();
+  });
   ctrl('mode', (v) => {
+    if (v === 'hand' && E.internationalKeys.includes(basis)) {
+      basis = 'auto';
+      notify('国际报价仅支持胜平负，已切换至优先模型');
+    }
     mode = v;
     comboPage = 0;
     combos();
   });
   ctrl('basis', (v) => {
     basis = v;
+    if (E.internationalKeys.includes(v)) mode = 'normal';
     comboPage = 0;
     combos();
   });
@@ -913,8 +952,13 @@ function renderBacktest() {
       testMode,
       '回测玩法',
     ) +
-    (experiments().length
-      ? select('testMethod', [['model', methods.model], ...experiments()], testMethod, '对比方法')
+    (experiments(testMode).length
+      ? select(
+          'testMethod',
+          [['model', methods.model], ...experiments(testMode)],
+          testMethod,
+          '对比方法',
+        )
       : '') +
     (m
       ? btn('export', '导出单场明细') + (b.model.n ? btn('pairExport', '导出二场明细') : '')
@@ -928,6 +972,10 @@ function renderBacktest() {
   });
   ctrl('testMode', (v) => {
     testMode = v;
+    if (v === 'hand' && E.internationalKeys.includes(testMethod)) {
+      testMethod = 'model';
+      notify('国际报价仅支持胜平负，已切换至原始模型');
+    }
     reviewPage = 0;
     backtest();
   });
@@ -942,7 +990,10 @@ function renderBacktest() {
       hint(experimentNote(testMethod) + ' 仅比较三种方法同时有记录的场次。'),
     );
   if (source === 'jc')
-    $('body').insertAdjacentHTML('beforeend', reviewPanel(scope, b.items.length));
+    $('body').insertAdjacentHTML(
+      'beforeend',
+      studyPanel(scope) + reviewPanel(scope, b.items.length),
+    );
   if (!m) {
     if (source === 'epl' && testMethod === 'calibrated' && testMode === 'normal') {
       $('body').insertAdjacentHTML(
@@ -955,7 +1006,7 @@ function renderBacktest() {
       if (testMethod !== 'model')
         $('body').insertAdjacentHTML(
           'beforeend',
-          empty('尚无该实验的已完赛样本。旧版记录不补算实验结果。'),
+          empty('尚无该实验与原始模型的共同已完赛样本。旧版记录不补算实验结果。'),
         );
       return;
     }
@@ -1198,7 +1249,7 @@ function manage() {
     rows.at(-1).date +
     '</p><p class="mt">' +
     {
-      jc: '竞彩足球赛程、过关赔率、截止时间和赛果来自 <a href="https://trade.500.com/jczq/" target="_blank" rel="noreferrer">500 彩票网</a> 的第三方公开页面，非官方接口。赛前战绩及单一国际报价来自 ESPN。按联赛、主客队 ID 和开球时刻匹配，未匹配时保留原始数据。数据可能延迟，请以官方公告为准。',
+      jc: '竞彩足球赛程、过关赔率、截止时间和赛果来自 <a href="https://trade.500.com/jczq/" target="_blank" rel="noreferrer">500 彩票网</a> 的第三方公开页面，非官方接口。赛前战绩和单家对照来自 ESPN。国际均价及四家机构的赛前报价来自 Football-Data，按批次更新。按联赛、主客队 ID 和开球时刻匹配，未匹配时保留原始数据。数据可能延迟，请以官方公告为准。',
       sample: '4 场虚构比赛，展示部分玩法未开售时的计算方式。所有队名、时间和赔率均为示例。',
       custom:
         '由你导入的 CSV。请确保同一支球队名称一致，日期为同一时区，且赔率在赛前已公开。刷新后需要重新导入，建议保留文件。',
@@ -1481,12 +1532,13 @@ function restoreRefresh() {
   if (data.rows.some((r) => seasonOf(r) === view.season)) season = view.season;
   const validPage = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
   reviewPage = validPage(view.reviewPage);
-  if (['model', 'dc', 'blend', 'calibrated'].includes(view.testMethod))
+  if (['model', ...experiments(testMode).map((x) => x[0])].includes(view.testMethod))
     testMethod = view.testMethod;
   if (!data.days.has(view.date)) return;
   chooseDay(view.date);
   if (['all', 'hand', 'normal'].includes(view.mode)) mode = view.mode;
-  if (['base', 'model', 'auto', 'dc', 'blend', 'calibrated'].includes(view.basis))
+  if (E.floors.includes(view.minimum)) minimum = view.minimum;
+  if (['base', 'model', 'auto', ...experiments(mode).map((x) => x[0])].includes(view.basis))
     basis = view.basis;
   if (['prob', 'ev', 'odds'].includes(view.sort)) sort = view.sort;
   comboPage = validPage(view.comboPage);

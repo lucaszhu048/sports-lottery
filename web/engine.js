@@ -138,7 +138,7 @@ const Engine = (() => {
     };
   }
   // Version the raw model and experimental formulas together. Never refit a past quote.
-  const version = '0.4.0';
+  const version = '0.5.0';
   const minTraining = 300;
   const calibrate = (p, alpha) => normalize(p.map((v) => v ** alpha));
   function fitPower(past) {
@@ -210,6 +210,82 @@ const Engine = (() => {
     return data;
   }
 
+  const floors = [0, 50, 55, 60, 65];
+  const internationalKeys = ['consensus', 'panel'];
+  function international(o, source) {
+    const valid = (a) =>
+      Array.isArray(a) &&
+      a.length === 3 &&
+      a.every((v) => Number.isFinite(v) && v > 1 && v <= 1000);
+    if (o.line || !valid(source?.avg)) return;
+    o.consensus = market(source.avg);
+    const prices = ['B365', 'BW', 'BFD', 'BV'].map((k) => source.books?.[k]);
+    if (!prices.every(valid)) return;
+    const probabilities = prices.map(market);
+    o.panel = [0, 1, 2].map((i) => sum(probabilities.map((p) => p[i])) / 4);
+    const top = indexMax(o.consensus);
+    const votes = probabilities.map((p) => p[top]);
+    o.spread = Math.max(...votes) - Math.min(...votes);
+    o.agree = probabilities.filter((p) => indexMax(p) === top).length;
+  }
+
+  // Independent denominators: these summaries do not require a second model.
+  function study(rows, mode, key) {
+    const single = [],
+      leagues = new Map(),
+      days = new Map(),
+      times = new Map();
+    const pick = (offers) =>
+      offers?.find((o) => o.odds && !!o.line === (mode === 'hand') && o[key]);
+    const add = (map, group, item) => {
+      if (!map.has(group)) map.set(group, []);
+      map.get(group).push(item);
+    };
+    for (const r of rows) {
+      const live = r.live;
+      if (!live?.quoteAt) continue;
+      const batch = live.batch;
+      const b = pick(batch?.offers);
+      if (b) add(days, r.date, { r, at: batch.at, o: b, p: Math.max(...b[key]) });
+      if (!r.done) continue;
+      const settle = (o) => ({ ...o, actual: result(r.hg - r.ag + o.line) });
+      const latest = pick(live.prediction?.offers);
+      if (latest) {
+        const item = settle(latest);
+        single.push(item);
+        add(leagues, r.league, item);
+      }
+      for (const h of [24, 6, 1]) {
+        const frozen = pick(live.checkpoints?.[h]?.offers);
+        if (frozen) add(times, h, settle(frozen));
+      }
+    }
+    const groups = (map) =>
+      Array.from(map, ([label, items]) => ({ label, ...metrics(items, key) }));
+    const thresholds = floors.map((min) => ({ min, n: 0, hits: 0, pending: 0, prob: 0 }));
+    for (const batch of days.values()) {
+      if (batch.length < 2 || new Set(batch.map((x) => x.at)).size !== 1) continue;
+      // Rank all available matches before inspecting settlement. No substitution.
+      const top = batch.sort((a, b) => b.p - a.p).slice(0, 2);
+      for (const t of thresholds) {
+        if (top[1].p < t.min / 100) continue;
+        if (!top.every((x) => x.r.done)) {
+          t.pending++;
+          continue;
+        }
+        t.n++;
+        t.prob += top[0].p * top[1].p;
+        if (top.every(({ r, o }) => indexMax(o[key]) === result(r.hg - r.ag + o.line))) t.hits++;
+      }
+    }
+    return {
+      single: metrics(single, key),
+      leagues: groups(leagues),
+      times: groups(times).sort((a, b) => b.label - a.label),
+      thresholds,
+    };
+  }
+
   function freeze(rows, settled) {
     const key = (r, line) => JSON.stringify([r.league, Boolean(line)]);
     const groups = new Map(),
@@ -233,6 +309,7 @@ const Engine = (() => {
         const k = key(r, line);
         if (!fits.has(k)) fits.set(k, fitPower(groups.get(k) || []));
         const o = offer({ info: r.info || {} }, line, odds);
+        international(o, r.international);
         offers.push(compare(o, fits.get(k)));
       }
       return { version, offers };
@@ -338,8 +415,8 @@ const Engine = (() => {
       hit: left.hit === null || right.hit === null ? null : left.hit && right.hit,
     };
   }
-  function pairs(rows, mode = 'all', source = 'auto', sort = 'prob') {
-    const options = rows.map((r) => choices(r, mode, source)),
+  function pairs(rows, mode = 'all', source = 'auto', sort = 'prob', minimum = 0) {
+    const options = rows.map((r) => choices(r, mode, source).filter((x) => x.v >= minimum / 100)),
       out = [];
     for (let i = 0; i < rows.length; i++)
       for (let j = i + 1; j < rows.length; j++) {
@@ -424,6 +501,9 @@ const Engine = (() => {
   }
   return {
     version,
+    internationalKeys,
+    floors,
+    study,
     minTraining,
     marketReview,
     fitPower,

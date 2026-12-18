@@ -349,6 +349,7 @@ def match(row, pool, now):
         key=lambda e: (e["kickoff"], e["id"]),
     )
     form = []
+    venue = []
     for team in [home, away]:
         games = []
         for e in prior:
@@ -363,11 +364,21 @@ def match(row, pool, now):
                     ]
                 )
         form.append(games[-5:])
+        side = len(venue)
+        results = [
+            e["score"][side] - e["score"][1 - side]
+            for e in prior
+            if e[("home", "away")[side]] == team
+        ][-10:]
+        venue.append(
+            [sum(v > 0 for v in results), results.count(0), sum(v < 0 for v in results)]
+        )
     return dict(
         id=event["id"],
         names=event["names"],
         reference=event["reference"],
         form=form,
+        venue=venue,
         teams=[home, away],
         history=[
             [e["kickoff"].date().isoformat(), e["home"], e["away"], *e["score"]]

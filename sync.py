@@ -1,4 +1,4 @@
-"""Update the local V0.4 snapshot once, or run a private preview with periodic refresh."""
+"""Update the local V0.5 snapshot once, or run a private preview with periodic refresh."""
 
 import argparse
 import csv
@@ -16,7 +16,7 @@ from urllib.request import urlopen
 
 import build
 from cloudflare.publish import sync_if_enabled
-from feeds import archive, brief, football, lottery
+from feeds import archive, brief, football, lottery, markets
 
 DATA, DIST = build.DATA, build.DIST
 TARGET = DIST / "live.html"
@@ -202,6 +202,15 @@ def collect(db, now, history_days):
     except Exception as e:
         errors.append("部分外部战绩或模型未取得")
         print("补充数据失败", e, flush=True)
+    if any(
+        r.get("extra") and r["normal"] and r["league"] in markets.LEAGUE for r in rows
+    ):
+        try:
+            raw = fetch(markets.SOURCE)
+            markets.attach(rows, raw, datetime.now(lottery.CN).replace(microsecond=0))
+        except Exception as error:
+            errors.append("国际均价本轮未取得，未沿用旧报价")
+            print("跳过国际均价", type(error).__name__, flush=True)
     if shutil.which("node"):
         try:
             freeze_predictions(db, rows, now)
