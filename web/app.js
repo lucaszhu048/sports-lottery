@@ -143,6 +143,7 @@ const methods = {
   calibrated: '校准实验',
   dc: 'DC 实验',
   ml: '机器学习',
+  context: 'xG 融合',
   consensus: '国际均价',
   panel: '四家等权',
 };
@@ -158,6 +159,8 @@ const experiments = (marketMode) =>
       ]
     : [];
 function experimentNote(key) {
+  if (key === 'context')
+    return 'xG 融合用赛程和主客场战绩调整国际均价，再混入 20% 的历史 xG 模型概率。仅限普通胜平负，缺数据留空。历史验证尚未显示优势。';
   if (key === 'ml')
     return '机器学习实验用多项逻辑回归校正国际均价，参考单家胜平负与 2.5 球大小盘的赛前报价。只用于普通胜平负，缺报价时留空。';
   if (key === 'consensus')
@@ -547,7 +550,7 @@ function forecast(r) {
   const row = (title, values) =>
     `<div class="metric"><span>${title}</span>${values.map((x) => `<b>${x}</b>`).join('')}</div>`;
   const comparison = o.base
-    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${o.dc ? row('DC 实验', o.dc.map(pct)) : ''}${o.blend ? row('融合实验', o.blend.map(pct)) : ''}${o.calibrated ? row('校准实验', o.calibrated.map(pct)) : ''}${o.consensus ? row('国际均价', o.consensus.map(pct)) : ''}${o.ml ? row('机器学习', o.ml.map(pct)) : ''}${o.panel ? row('四家等权', o.panel.map(pct)) : ''}${ref ? row('单家对照', E.market(ref.latest).map(pct)) : ''}</div>`
+    ? `<div class="metrics">${row('市场对照', labels)}${row(source === 'jc' ? '竞彩赔率' : '赛前赔率', o.odds.map(num))}${o.model ? row('市场概率', o.base.map(pct)) : ''}${o.dc ? row('DC 实验', o.dc.map(pct)) : ''}${o.blend ? row('融合实验', o.blend.map(pct)) : ''}${o.calibrated ? row('校准实验', o.calibrated.map(pct)) : ''}${o.consensus ? row('国际均价', o.consensus.map(pct)) : ''}${o.ml ? row('机器学习', o.ml.map(pct)) : ''}${o.context ? row('xG 融合', o.context.map(pct)) : ''}${o.panel ? row('四家等权', o.panel.map(pct)) : ''}${ref ? row('单家对照', E.market(ref.latest).map(pct)) : ''}</div>`
     : '';
   const provenance = r.live?.quoteAt
     ? r.live.prediction
@@ -567,6 +570,7 @@ function forecast(r) {
         esc(o.training.through) +
         '。未替换默认预测。'
       : '') +
+    (o.context ? experimentNote('context') : '') +
     (o.consensus ? experimentNote('consensus') : '') +
     (o.panel ? experimentNote('panel') : '') +
     (o.dc && r.info.dc
@@ -586,7 +590,7 @@ function forecast(r) {
       ? experimentNote('calibrated') + ' 本次使用 ' + o.fit.n + ' 场，指数 ' + o.fit.alpha + '。'
       : '');
   const method = `<details class="method"><summary>${icon('info', 16)}概率说明${icon('chevron', 14)}</summary><p>${o.model ? '模型结合 Elo 和近期进失球，用泊松分布计算各比分的概率。' : ''}市场概率由三项赔率取倒数后归一化。${ref ? '单家对照来自 ' + esc(ref.provider) + ' 的同场胜平负报价。' : ''}${r.live?.quoteAt ? ' 赛前采集于 ' + timeStamp(r.live.quoteAt) + '。' : ''}${extra}</p></details>`;
-  return `<div class="card pad prediction"><div class="between"><h2>${o.model ? '赛果预测' : o.base ? '市场概率' : '赛果分析'}${series ? `<small>${o.model ? '模型估算' : '赔率换算'}</small>` : ''}</h2>${pick}</div>${chart}${note}${r.live?.quoteAt && o.base ? evidence(r, o) : ''}${comparison}${method}</div>
+  return `<div class="card pad prediction"><div class="between"><h2>${o.model ? '赛果预测' : o.base ? '市场概率' : '赛果分析'}${series ? `<small>${o.model ? '模型估算' : '赔率换算'}</small>` : ''}</h2>${pick}</div>${chart}${note}${r.live?.quoteAt && o.base ? evidence(r, o) : ''}${comparison}${r.live?.profile ? profilePanel(r, o) : ''}${method}</div>
  <div class="split">${scores(r)}${strength(r)}</div>`;
 }
 function strength(r) {
@@ -938,7 +942,7 @@ function renderBacktest() {
   const scope = data.rows.filter((r) => season === 'all' || seasonOf(r) === season);
   const b = E.backtest(scope, testMode, testMethod),
     m = b[testMethod].single,
-    t = (testMethod === 'ml' ? b.consensus : b.base).single;
+    t = (['ml', 'context'].includes(testMethod) ? b.consensus : b.base).single;
   reviewPage = Math.min(reviewPage, Math.max(0, Math.ceil(b.items.length / 20) - 1));
   const controls =
     '<div class="controls">' +
@@ -1003,7 +1007,11 @@ function renderBacktest() {
   if (source === 'jc')
     $('body').insertAdjacentHTML(
       'beforeend',
-      (testMethod === 'ml' ? validationPanel(feed.validation) : '') +
+      (testMethod === 'ml'
+        ? validationPanel(feed.validation)
+        : testMethod === 'context'
+          ? formValidationPanel(feed.formValidation, scope)
+          : '') +
         studyPanel(scope) +
         reviewPanel(scope, b.items.length),
     );
@@ -1038,7 +1046,7 @@ function renderBacktest() {
   const compare = [
     ['Elo + 泊松', b.model],
     ['市场基准', b.base],
-    ...(testMethod === 'ml' ? [[methods.consensus, b.consensus]] : []),
+    ...(['ml', 'context'].includes(testMethod) ? [[methods.consensus, b.consensus]] : []),
     ...(testMethod === 'model' ? [] : [[methods[testMethod], b[testMethod]]]),
   ]
     .map(
@@ -1065,7 +1073,7 @@ function renderBacktest() {
       ? '持平'
       : m.loss < t.loss
         ? methods[testMethod] + '更低'
-        : testMethod === 'ml'
+        : ['ml', 'context'].includes(testMethod)
           ? '国际均价更低'
           : '市场基准更低';
   const bins = m.bins
@@ -1118,7 +1126,7 @@ function renderBacktest() {
       ['可比场次', m.n.toLocaleString(), '范围内共 ' + scope.length + ' 场'],
       [methods[testMethod] + '命中率', exact(m.accuracy), '每场取概率最高的结果'],
       [
-        testMethod === 'ml' ? '国际均价命中率' : '市场命中率',
+        ['ml', 'context'].includes(testMethod) ? '国际均价命中率' : '市场命中率',
         exact(t.accuracy),
         '同样本 · 赔率归一化',
       ],
@@ -1205,7 +1213,7 @@ function renderBacktest() {
           'DC 客队进球率',
           'DC 相关参数',
           'DC 截止日（不含）',
-          ...(testMethod === 'ml'
+          ...(['ml', 'context'].includes(testMethod)
             ? ['国际均价胜', '国际均价平', '国际均价负', '训练截止日', '训练场次']
             : []),
         ],
@@ -1231,7 +1239,14 @@ function renderBacktest() {
           x.row.info.dc?.rates[1],
           x.row.info.dc?.rho,
           x.row.info.dc?.cutoff,
-          ...(testMethod === 'ml' ? [...x.consensus, x.training.through, x.training.n] : []),
+          ...(['ml', 'context'].includes(testMethod)
+            ? [
+                ...x.consensus,
+                ...(testMethod === 'ml'
+                  ? [x.training.through, x.training.n]
+                  : [x.row.live.profile.through, x.row.live.profile.trainN]),
+              ]
+            : []),
         ]),
       ]),
     ),
@@ -1242,7 +1257,12 @@ function renderBacktest() {
       csv([
         ['日期', '方法', '第一场', '第二场', '联合概率', '组合赔率', '净变化'],
         ...[
-          ...new Set(['model', 'base', testMethod, ...(testMethod === 'ml' ? ['consensus'] : [])]),
+          ...new Set([
+            'model',
+            'base',
+            testMethod,
+            ...(['ml', 'context'].includes(testMethod) ? ['consensus'] : []),
+          ]),
         ].flatMap((k) =>
           b[k].records.map((p) => [
             p.left.r.date,

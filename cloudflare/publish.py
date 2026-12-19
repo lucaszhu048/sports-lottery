@@ -20,7 +20,7 @@ def payload(contents, feed):
         raise ValueError("Missing match data")
     # Never publish custom imports, paid briefs or local runtime configuration.
     contents = {k: contents[k] for k in ("jc", "epl", "sample") if k in contents}
-    feed = {k: feed[k] for k in ("updated", "matches", "warnings", "validation") if k in feed}
+    feed = {k: feed[k] for k in ("updated", "matches", "warnings", "validation", "formValidation") if k in feed}
     block = artwork.embed("<style>/* artwork */</style><script>const crests = /* crests */ {};")
 
     def encode(value):

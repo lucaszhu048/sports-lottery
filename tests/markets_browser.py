@@ -28,11 +28,22 @@ def exercise(browser, width, url="http://127.0.0.1:3000/"):
     i = p.evaluate(
         "day.findIndex(r=>currentStatus(r)==='赛前'&&r.offers.some(o=>o.panel))"
     )
+    with_form = p.evaluate(
+        "day.findIndex(r=>currentStatus(r)==='赛前'&&r.offers.some(o=>o.panel&&o.context&&o.upset))"
+    )
+    if with_form >= 0:
+        i = with_form
     if c("#showList").is_visible():
         c("#showList").click()
     c(".match").nth(i).click()
     c("#line").select_option("0")
     expect(c(".metrics")).to_contain_text("四家等权")
+    if with_form >= 0:
+        expect(c(".metrics")).to_contain_text("xG 融合")
+        c(".profile summary").click()
+        expect(c(".profile")).to_contain_text("场均 xG")
+        expect(c(".profile")).to_contain_text("未胜")
+        fits()
     expect(c(".evidence")).to_contain_text("概率极差")
     fits()
     c('[data-panel="odds"]').click()
@@ -43,7 +54,12 @@ def exercise(browser, width, url="http://127.0.0.1:3000/"):
     fits()
     c('[data-nav="1"]').click()
     learned = p.evaluate("!!feed.validation && day.some(r=>r.offers.some(o=>o.ml))")
-    for key in ("ml", "panel", "consensus") if learned else ("panel", "consensus"):
+    keys = ["panel", "consensus"]
+    if learned:
+        keys.insert(0, "ml")
+    if with_form >= 0:
+        keys.insert(0, "context")
+    for key in keys:
         # Keep bursts under Chromium’s automatic download limit.
         time.sleep(1.1)
         c("#basis").select_option(key)
@@ -87,6 +103,14 @@ def exercise(browser, width, url="http://127.0.0.1:3000/"):
         fits()
         assert p.evaluate("!('weights' in feed.validation)")
         expect(c(".study")).to_contain_text("机器学习")
+    if with_form >= 0:
+        c("#testMethod").select_option("context")
+        expect(c(".validation")).to_contain_text("xG 与赛程验证")
+        expect(c(".validation")).to_contain_text("冷门观察")
+        c(".validation summary").click()
+        expect(c(".study")).to_contain_text("xG 融合")
+        assert p.evaluate("!('both' in feed.formValidation)")
+        fits()
     c("#testMethod").select_option("panel")
     for det in c(".study summary").all():
         det.click()

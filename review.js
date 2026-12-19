@@ -13,9 +13,12 @@ function review(rows, updated) {
   const output = {
     version: E.version,
     methods: {},
+    upset: E.riskReview(rows),
     coverage: {
       open: active.length,
       consensus: active.filter((r) => r.offers.some((o) => o.consensus)).length,
+      context: active.filter((r) => r.offers.some((o) => o.context)).length,
+      upset: active.filter((r) => r.offers.some((o) => o.upset)).length,
       ml: active.filter((r) => r.offers.some((o) => o.ml)).length,
       panel: active.filter((r) => r.offers.some((o) => o.panel)).length,
       matched: active.filter((r) => r.live.extra).length,
@@ -49,7 +52,7 @@ function review(rows, updated) {
         'model',
         'base',
         method,
-        ...(method === 'ml' ? ['consensus'] : []),
+        ...(['context', 'ml'].includes(method) ? ['consensus'] : []),
       ])) {
         const { single, n, accuracy, roi, meanProbability } = result[key];
         entry[key] = {

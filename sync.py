@@ -1,4 +1,4 @@
-"""Update the local V0.6 snapshot once, or run a private preview with periodic refresh."""
+"""Update the local V0.7 snapshot once, or run a private preview with periodic refresh."""
 
 import argparse
 import csv
@@ -9,6 +9,7 @@ import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import shutil
+import sqlite3
 import subprocess
 from threading import Thread
 from time import sleep
@@ -16,7 +17,7 @@ from urllib.request import urlopen
 
 import build
 from cloudflare.publish import sync_if_enabled
-from feeds import archive, brief, football, lottery, markets, learning
+from feeds import archive, brief, football, lottery, markets, learning, performance
 
 DATA, DIST = build.DATA, build.DIST
 TARGET = DIST / "live.html"
@@ -234,6 +235,19 @@ def collect(db, now, history_days):
     ) as error:
         errors.append("机器学习实验暂不可用，其他预测照常更新")
         print("跳过实验模型", type(error).__name__, flush=True)
+    form_validation = None
+    try:
+        form_validation = performance.attach(rows, DATA, now, fetch)
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        OverflowError,
+    ) as error:
+        errors.append("赛程与 xG 实验暂不可用，其他预测照常更新")
+        print("跳过联赛实验", type(error).__name__, flush=True)
     if shutil.which("node"):
         try:
             freeze_predictions(db, rows, now)
@@ -246,7 +260,11 @@ def collect(db, now, history_days):
         archive.record(db, rows, at)
         csv, meta = archive.snapshot(db, at)
     return csv, dict(
-        updated=at.isoformat(), matches=meta, warnings=errors, validation=validation
+        updated=at.isoformat(),
+        matches=meta,
+        warnings=errors,
+        validation=validation,
+        formValidation=form_validation,
     )
 
 
@@ -350,26 +368,71 @@ class Page(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def serve(args):
+def recovery_days(days, status, now):
+    path = DATA / "observations.sqlite"
+    if not path.exists():
+        return days
+    if (
+        not TARGET.exists()
+        or not status.exists()
+        or "同步成功" not in status.read_text(encoding="utf-8")
+    ):
+        return 7
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        at = db.execute("SELECT MAX(at) FROM observations").fetchone()[0]
+        if not at or now - datetime.fromisoformat(at) > timedelta(minutes=90):
+            return 7
+    finally:
+        db.close()
+    return days
+
+
+def refresh(days, include_brief=False, recover=False):
+    # A separate advisory transaction never holds a write lock on observations.
     DATA.mkdir(exist_ok=True)
+    lock = sqlite3.connect(DATA / "sync-lock.sqlite", timeout=0)
     status = DATA / "sync-status.txt"
 
     def log(message):
-        status.write_text(
+        tmp = status.with_suffix(".tmp")
+        tmp.write_text(
             datetime.now(lottery.CN).isoformat() + " " + message + "\n",
             encoding="utf-8",
         )
+        tmp.replace(status)
 
+    try:
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error):
+                raise
+            print("已有同步任务运行，本轮跳过", flush=True)
+            return False
+        try:
+            if recover:
+                days = recovery_days(days, status, datetime.now(lottery.CN))
+            log("采集中")
+            update(days, include_brief)
+            log("同步成功")
+            return True
+        except Exception as error:
+            log("同步失败 " + type(error).__name__)
+            raise
+    finally:
+        lock.close()
+
+
+def serve(args):
     def loop():
         while True:
-            log("采集中")
             try:
-                update(args.history_days)
-                log("同步成功")
+                completed = refresh(args.history_days, recover=True)
             except Exception as e:
-                log("保留上次快照 " + type(e).__name__ + " " + str(e)[:150])
                 print("更新失败，保留上一版", e, flush=True)
-            sleep(args.minutes * 60)
+                completed = True
+            sleep(args.minutes * 60 if completed else 60)
 
     server = ThreadingHTTPServer((args.host, args.port), Page)
     Thread(target=loop, daemon=True).start()
@@ -396,4 +459,4 @@ if __name__ == "__main__":
     if args.serve:
         serve(args)
     else:
-        update(args.history_days, args.brief)
+        refresh(args.history_days, args.brief)

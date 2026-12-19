@@ -40,7 +40,7 @@ def record(db, rows, at):
             r = {
                 k: v
                 for k, v in r.items()
-                if k not in ("prediction", "international", "ml")
+                if k not in ("prediction", "international", "ml", "profile")
             }
         db.execute(
             "INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?)",
@@ -148,6 +148,7 @@ def snapshot(db, now, *, allow_empty=False):
             else None,
             extra=row.get("extra"),
             info=row.get("info"),
+            profile=slot.get("pre", {}).get("profile"),
             prediction=slot.get("pre", {}).get("prediction"),
         )
     if not meta and not allow_empty:

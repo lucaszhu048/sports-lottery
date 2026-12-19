@@ -138,7 +138,7 @@ const Engine = (() => {
     };
   }
   // Version the raw model and experimental formulas together. Never refit a past quote.
-  const version = '0.6.0';
+  const version = '0.7.0';
   const minTraining = 300;
   const calibrate = (p, alpha) => normalize(p.map((v) => v ** alpha));
   function fitPower(past) {
@@ -211,7 +211,7 @@ const Engine = (() => {
   }
 
   const floors = [0, 50, 55, 60, 65];
-  const internationalKeys = ['consensus', 'panel', 'ml'];
+  const internationalKeys = ['consensus', 'panel', 'ml', 'context'];
   function international(o, source) {
     const valid = (a) =>
       Array.isArray(a) &&
@@ -310,6 +310,34 @@ const Engine = (() => {
         if (!fits.has(k)) fits.set(k, fitPower(groups.get(k) || []));
         const o = offer({ info: r.info || {} }, line, odds);
         international(o, r.international);
+        const profile = r.profile;
+        if (
+          o.consensus &&
+          profile?.schema === 'form-1' &&
+          profile.through < r.kickoff?.slice(0, 10) &&
+          profile.asOf < r.kickoff?.slice(0, 10)
+        ) {
+          const { context, upset } = profile;
+          if (
+            Array.isArray(context) &&
+            context.length === 3 &&
+            context.every((v) => Number.isFinite(v) && v > 0 && v < 1) &&
+            Math.abs(sum(context) - 1) < 1e-9
+          ) {
+            o.context = context.slice();
+          }
+          const i = indexMax(o.consensus);
+          if (
+            i !== 1 &&
+            o.consensus[i] >= 0.5 &&
+            upset?.index === i &&
+            Number.isFinite(upset.prob) &&
+            upset.prob > 0 &&
+            upset.prob < 1
+          ) {
+            o.upset = { index: i, prob: upset.prob, base: 1 - o.consensus[i] };
+          }
+        }
         const learned = r.ml?.probability;
         if (
           o.consensus &&
@@ -474,12 +502,36 @@ const Engine = (() => {
       .filter(Boolean);
     return metrics(offers, 'base');
   }
+  function riskReview(rows) {
+    const totals = { n: 0, misses: 0, forecast: 0, prior: 0, brier: 0, baseBrier: 0 };
+    for (const r of rows) {
+      if (!r.done || !r.live?.quoteAt) continue;
+      const risk = r.live.prediction?.offers.find((o) => !o.line)?.upset;
+      if (!risk) continue;
+      const miss = Number(result(r.hg - r.ag) !== risk.index);
+      totals.n++;
+      totals.misses += miss;
+      totals.forecast += risk.prob;
+      totals.prior += risk.base;
+      totals.brier += (risk.prob - miss) ** 2;
+      totals.baseBrier += (risk.base - miss) ** 2;
+    }
+    if (!totals.n) return null;
+    for (const key of ['forecast', 'prior', 'brier', 'baseBrier']) totals[key] /= totals.n;
+    return totals;
+  }
   function backtest(rows, mode = 'normal', method = 'model') {
     const items = [],
       byDay = new Map();
     for (const r of rows) {
       const o = r.offers.find((o) => !!o.line === (mode === 'hand'));
-      if (!o?.odds || !o.model || !o[method] || (method === 'ml' && !o.consensus)) continue;
+      if (
+        !o?.odds ||
+        !o.model ||
+        !o[method] ||
+        (['context', 'ml'].includes(method) && !o.consensus)
+      )
+        continue;
       if (!byDay.has(r.date)) byDay.set(r.date, []);
       byDay.get(r.date).push(r);
       if (r.done) items.push({ ...o, row: r });
@@ -508,7 +560,7 @@ const Engine = (() => {
       items,
       model: summarize('model'),
       base: summarize('base'),
-      ...(method === 'ml' ? { consensus: summarize('consensus') } : {}),
+      ...(['context', 'ml'].includes(method) ? { consensus: summarize('consensus') } : {}),
       ...(method === 'model' ? {} : { [method]: summarize(method) }),
     };
   }
@@ -519,6 +571,7 @@ const Engine = (() => {
     study,
     minTraining,
     marketReview,
+    riskReview,
     fitPower,
     calibrate,
     freeze,

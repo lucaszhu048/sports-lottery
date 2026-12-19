@@ -348,12 +348,15 @@ def match(row, pool, now):
         ),
         key=lambda e: (e["kickoff"], e["id"]),
     )
+    last_kickoffs = []
     form = []
     venue = []
     for team in [home, away]:
         games = []
+        latest = None
         for e in prior:
             if team in (e["home"], e["away"]):
+                latest = e["kickoff"].isoformat()
                 i = int(team == e["away"])
                 games.append(
                     [
@@ -364,6 +367,7 @@ def match(row, pool, now):
                     ]
                 )
         form.append(games[-5:])
+        last_kickoffs.append(latest)
         side = len(venue)
         results = [
             e["score"][side] - e["score"][1 - side]
@@ -378,6 +382,7 @@ def match(row, pool, now):
         names=event["names"],
         reference=event["reference"],
         form=form,
+        lastKickoffs=last_kickoffs,
         venue=venue,
         teams=[home, away],
         history=[

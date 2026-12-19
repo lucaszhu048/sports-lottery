@@ -197,6 +197,13 @@ function dailyReport(rows) {
           ' · 模型 ' +
           (o.model ? o.model.map(pct).join(' / ') : '样本或数据不足') +
           (o.consensus ? ' · 国际均价 ' + o.consensus.map(pct).join(' / ') : '') +
+          (o.context ? ' · xG 融合 ' + o.context.map(pct).join(' / ') : '') +
+          (o.upset
+            ? ' · 均价首选' +
+              (o.upset.index === 0 ? '主队' : '客队') +
+              '未胜概率（含平局）实验值 ' +
+              pct(o.upset.prob)
+            : '') +
           (o.ml ? ' · 机器学习 ' + o.ml.map(pct).join(' / ') : '') +
           (o.panel ? ' · 四家等权 ' + o.panel.map(pct).join(' / ') : '') +
           (o.dc ? ' · DC 实验 ' + o.dc.map(pct).join(' / ') : '') +
@@ -441,5 +448,115 @@ function validationPanel(v) {
     '<details><summary>分赛季比较</summary>' +
     table(['赛季', '场次', '机器学习', '国际均价', '模型损失', '均价损失'], periods) +
     '<p class="sub">损失采用 Log Loss。梯度提升树只做离线对照。历史结果不能保证未来表现。</p></details></div></section>'
+  );
+}
+
+function profilePanel(r, o) {
+  const f = r.live?.profile;
+  if (!f || o.line || !r.live.quoteAt) return '';
+  const stat = (label, fn) =>
+    '<div class="stat"><b>' +
+    esc(fn(f.sides[0])) +
+    '</b><span>' +
+    label +
+    '</span><b>' +
+    esc(fn(f.sides[1])) +
+    '</b></div>';
+  const risk = o.upset;
+  const note = risk
+    ? '<p class="sub">国际均价首选' +
+      esc(risk.index === 0 ? r.home : r.away) +
+      '取胜。该队未胜（含平局）的概率，均价折算 ' +
+      pct(risk.base) +
+      '，实验估计 ' +
+      pct(risk.prob) +
+      '。仅在首选胜率达到 50% 时计算，历史验证未见改善。</p>'
+    : '';
+  return (
+    '<details class="profile mt"><summary>射门质量与赛程' +
+    (risk ? ' · 冷门观察' : '') +
+    '</summary>' +
+    stat('同联赛', (t) => (t === f.sides[0] ? '主队' : '客队')) +
+    stat('上场日期', (t) => t.last.slice(5)) +
+    stat('距上场', (t) => t.gap + ' 天') +
+    stat('近 14 / 30 天场次', (t) => t.d14 + ' / ' + t.d30) +
+    stat('主 / 客净胜球', (t) => t.gd + '（' + t.venue + ' 场）') +
+    stat('xG 样本', (t) => t.xn + ' 场') +
+    stat('场均 xG', (t) => num(t.xg)) +
+    stat('场均对手 xG', (t) => num(t.xga)) +
+    '<p class="sub">Football-Data 联赛记录截至 ' +
+    esc(f.asOf) +
+    '（英国日期）。xG 按射门质量估算进球，近 10 场至少 5 场有数据才取均值。净胜球取主队近 5 个主场和客队近 5 个客场。间隔与场次未计杯赛、旅行或伤停，不能直接衡量疲劳。</p>' +
+    note +
+    '</details>'
+  );
+}
+
+function formValidationPanel(v, scope) {
+  const live = E.riskReview(scope);
+  const risk = (s) =>
+    s
+      ? '首选未胜 ' +
+        s.misses +
+        ' / ' +
+        s.n +
+        '，实际占比 ' +
+        exact(s.misses / s.n) +
+        '。平均预测 ' +
+        exact(s.forecast) +
+        '。Brier 误差为 ' +
+        s.brier.toFixed(5) +
+        '，均价基准为 ' +
+        s.baseBrier.toFixed(5) +
+        '。'
+      : '等待带有冷门预测的赛前记录结算。';
+  const compare = (scores, labels) =>
+    table(
+      ['方法', '命中 / 场次', '命中率', 'Log Loss'],
+      Object.entries(labels)
+        .map(([key, label]) => {
+          const a = scores[key];
+          return (
+            '<tr><td>' +
+            label +
+            '</td><td>' +
+            a.hits +
+            ' / ' +
+            a.n +
+            '</td><td>' +
+            exact(a.hits / a.n) +
+            '</td><td>' +
+            a.loss.toFixed(5) +
+            '</td></tr>'
+          );
+        })
+        .join(''),
+    );
+  return (
+    '<section class="card mt pad validation"><h2>xG 与赛程验证</h2>' +
+    (v?.xg
+      ? '<p class="sub">训练截至 ' +
+        esc(v.through) +
+        '。六联赛 2026/27 赛季截至 12 月 14 日，逐日回放双方都有足够 xG 记录的比赛。Log Loss 越低越好。融合模型在这批比赛中未超过国际均价。</p>' +
+        compare(v.xg, {
+          market: '国际均价',
+          xg: '仅 xG',
+          xgBlend: '均价与 xG',
+          context: 'xG 融合',
+        }) +
+        '<details><summary>赛程与主客场分项验证</summary><p class="sub">加入 2025/26 赛季，双方此前各有至少 5 场联赛记录。历史报价时间和 xG 实际发布时间无法还原。历史验证不随年份切换。</p>' +
+        compare(v.all, {
+          market: '国际均价',
+          load: '加赛程',
+          venue: '加主客场',
+          both: '两项都加',
+        }) +
+        '</details><p class="sub">冷门定义为均价胜率至少 50% 的球队未胜，包含平局。冷门模型单独验证，无需 xG，误差越低越好。' +
+        risk(v.all.risk) +
+        '</p>'
+      : '') +
+    '<h3>冷门观察 · 竞彩赛前存档</h3><p class="sub">' +
+    risk(live) +
+    '</p></section>'
   );
 }

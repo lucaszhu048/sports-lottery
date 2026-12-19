@@ -85,3 +85,38 @@ test('机器学习只用已封存的有效胜平负概率，旧记录不回填',
   for (const record of [b, c, d]) assert.equal(record.offers[0].ml, undefined);
   assert.deepEqual(a.offers[0].model, b.offers[0].model);
 });
+
+test('xG 只封存普通胜平负，冷门含平局，旧记录和越界记录留空', () => {
+  const profile = {
+    schema: 'form-1',
+    asOf: '2030-05-01',
+    through: '2029-06-01',
+    context: [0.52, 0.24, 0.24],
+    upset: { index: 0, prob: 0.46 },
+  };
+  const example = { ...r, kickoff: '2030-05-02T22:00:00+08:00', profile };
+  const [a, b, c, d] = E.freeze(
+    [
+      example,
+      { ...example, profile: { ...profile, asOf: '2030-05-02' } },
+      { ...example, profile: { ...profile, context: [0.1, 0.1, 0.1] } },
+      r,
+    ],
+    [],
+  );
+  assert.deepEqual(a.offers[0].context, profile.context);
+  assert.equal(a.offers[0].upset.base, 0.5);
+  assert.equal(a.offers[1].context, undefined);
+  assert.equal(a.offers[1].upset, undefined);
+  for (const x of [b, c, d]) assert.equal(x.offers[0].context, undefined);
+  assert.equal(c.offers[0].upset.prob, 0.46);
+  assert.equal(b.offers[0].upset, undefined);
+  const game = row(0.5);
+  game.live.prediction = a;
+  const stats = E.riskReview([game, { ...game, ag: 1 }, { ...game, done: false }, row(0.7)]);
+  assert.equal(stats.n, 2);
+  assert.equal(stats.misses, 1);
+  assert.equal(stats.baseBrier, 0.25);
+  assert.ok(Math.abs(stats.brier - 0.2516) < 1e-9);
+  assert.equal(E.riskReview([row(0.5)]), null);
+});
