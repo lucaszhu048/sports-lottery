@@ -197,6 +197,7 @@ function dailyReport(rows) {
           ' · 模型 ' +
           (o.model ? o.model.map(pct).join(' / ') : '样本或数据不足') +
           (o.consensus ? ' · 国际均价 ' + o.consensus.map(pct).join(' / ') : '') +
+          (o.ml ? ' · 机器学习 ' + o.ml.map(pct).join(' / ') : '') +
           (o.panel ? ' · 四家等权 ' + o.panel.map(pct).join(' / ') : '') +
           (o.dc ? ' · DC 实验 ' + o.dc.map(pct).join(' / ') : '') +
           (o.blend ? ' · 融合实验 ' + o.blend.map(pct).join(' / ') : '') +
@@ -375,5 +376,70 @@ function studyPanel(scope) {
     statsTable('距销售截止', timing) +
     statsTable('联赛', report.leagues) +
     '</details></section>'
+  );
+}
+
+function validationPanel(v) {
+  if (!v?.all) return '';
+  const rows = [
+    ['国际均价', 'market'],
+    ['机器学习', 'ml'],
+    ['梯度提升树', 'boost'],
+  ]
+    .map(([name, key]) => {
+      const a = v.all[key];
+      return (
+        '<tr><td>' +
+        name +
+        '</td><td>' +
+        a.hits +
+        ' / ' +
+        a.n +
+        '</td><td>' +
+        exact(a.hits / a.n) +
+        '</td><td>' +
+        a.loss.toFixed(5) +
+        '</td><td>' +
+        a.brier.toFixed(5) +
+        '</td></tr>'
+      );
+    })
+    .join('');
+  const periods = [
+    ['2025/26', '2526'],
+    ['2026/27 至 ' + esc(v.all.end), '2627'],
+  ]
+    .map(([name, k]) => {
+      const { market, ml } = v[k];
+      return (
+        '<tr><td>' +
+        name +
+        '</td><td>' +
+        ml.n +
+        '</td><td>' +
+        exact(ml.hits / ml.n) +
+        '</td><td>' +
+        exact(market.hits / market.n) +
+        '</td><td>' +
+        ml.loss.toFixed(5) +
+        '</td><td>' +
+        market.loss.toFixed(5) +
+        '</td></tr>'
+      );
+    })
+    .join('');
+  return (
+    '<section class="card mt validation"><div class="pad"><h2>六联赛历史验证</h2><p class="sub">训练 ' +
+    v.n +
+    ' 场，截止 ' +
+    esc(v.through) +
+    '。以下 ' +
+    v.all.market.n +
+    ' 场来自后续赛季，独立于竞彩赛前跟踪，不随上方年份切换。</p></div>' +
+    table(['方法', '命中 / 场次', '命中率', 'Log Loss', 'Brier'], rows) +
+    '<div class="pad"><p class="sub">命中率只看首选结果。后两项衡量三项概率的误差，越低越好。历史报价按批次采集，无法代表实际销售截止时的报价。</p>' +
+    '<details><summary>分赛季比较</summary>' +
+    table(['赛季', '场次', '机器学习', '国际均价', '模型损失', '均价损失'], periods) +
+    '<p class="sub">损失采用 Log Loss。梯度提升树只做离线对照。历史结果不能保证未来表现。</p></details></div></section>'
   );
 }

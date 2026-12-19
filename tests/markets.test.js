@@ -63,3 +63,25 @@ test('缺赛果不替补，不拼接跨时点预测', () => {
   assert.equal(E.study([b, row(0.7, 'other')], 'normal', 'base').thresholds[0].n, 0);
   assert.equal(E.study([b, row(0.7)], 'hand', 'base').single, null);
 });
+test('机器学习只用已封存的有效胜平负概率，旧记录不回填', () => {
+  const ml = {
+    probability: [0.55, 0.2, 0.25],
+    schema: 'residual-1',
+    n: 120,
+    through: '2029-03-31',
+  };
+  const [a, b, c, d] = E.freeze(
+    [
+      { ...r, ml },
+      r,
+      { ...r, ml: { ...ml, probability: [0.8, 0.8, 0.3] } },
+      { ...r, ml, international: null },
+    ],
+    [],
+  );
+  assert.deepEqual(a.offers[0].ml, ml.probability);
+  assert.equal(a.offers[0].training.n, 120);
+  assert.equal(a.offers[1].ml, undefined);
+  for (const record of [b, c, d]) assert.equal(record.offers[0].ml, undefined);
+  assert.deepEqual(a.offers[0].model, b.offers[0].model);
+});

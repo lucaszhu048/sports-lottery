@@ -3,6 +3,7 @@
 import csv
 import os
 import shutil
+import time
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -41,7 +42,10 @@ def exercise(browser, width, url="http://127.0.0.1:3000/"):
     expect(c("#detail")).to_contain_text("主场近")
     fits()
     c('[data-nav="1"]').click()
-    for key in ("panel", "consensus"):
+    learned = p.evaluate("!!feed.validation && day.some(r=>r.offers.some(o=>o.ml))")
+    for key in ("ml", "panel", "consensus") if learned else ("panel", "consensus"):
+        # Keep bursts under Chromium’s automatic download limit.
+        time.sleep(1.1)
         c("#basis").select_option(key)
         expect(c("#mode")).to_have_value("normal")
         for minimum in (0, 50, 60, 65):
@@ -74,6 +78,15 @@ def exercise(browser, width, url="http://127.0.0.1:3000/"):
     c("#mode").select_option("hand")
     expect(c("#basis option[value=panel]")).to_have_count(0)
     c('[data-nav="2"]').click()
+    if learned:
+        c("#testMethod").select_option("ml")
+        expect(c(".validation")).to_contain_text("六联赛历史验证")
+        expect(c(".validation table").first.locator("tbody tr")).to_have_count(3)
+        c(".validation summary").click()
+        expect(c(".validation")).to_contain_text("2026/27")
+        fits()
+        assert p.evaluate("!('weights' in feed.validation)")
+        expect(c(".study")).to_contain_text("机器学习")
     c("#testMethod").select_option("panel")
     for det in c(".study summary").all():
         det.click()

@@ -1,4 +1,4 @@
-"""Update the local V0.5 snapshot once, or run a private preview with periodic refresh."""
+"""Update the local V0.6 snapshot once, or run a private preview with periodic refresh."""
 
 import argparse
 import csv
@@ -16,7 +16,7 @@ from urllib.request import urlopen
 
 import build
 from cloudflare.publish import sync_if_enabled
-from feeds import archive, brief, football, lottery, markets
+from feeds import archive, brief, football, lottery, markets, learning
 
 DATA, DIST = build.DATA, build.DIST
 TARGET = DIST / "live.html"
@@ -221,6 +221,19 @@ def collect(db, now, history_days):
         except Exception as error:
             errors.append("国际均价本轮未取得，未沿用旧报价")
             print("跳过国际均价", type(error).__name__, flush=True)
+    validation = None
+    try:
+        validation = learning.apply(rows, DATA / "ml-model.json", now.date())
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        OverflowError,
+    ) as error:
+        errors.append("机器学习实验暂不可用，其他预测照常更新")
+        print("跳过实验模型", type(error).__name__, flush=True)
     if shutil.which("node"):
         try:
             freeze_predictions(db, rows, now)
@@ -232,7 +245,9 @@ def collect(db, now, history_days):
     with db:
         archive.record(db, rows, at)
         csv, meta = archive.snapshot(db, at)
-    return csv, dict(updated=at.isoformat(), matches=meta, warnings=errors)
+    return csv, dict(
+        updated=at.isoformat(), matches=meta, warnings=errors, validation=validation
+    )
 
 
 def season_history(now):

@@ -138,7 +138,7 @@ const Engine = (() => {
     };
   }
   // Version the raw model and experimental formulas together. Never refit a past quote.
-  const version = '0.5.0';
+  const version = '0.6.0';
   const minTraining = 300;
   const calibrate = (p, alpha) => normalize(p.map((v) => v ** alpha));
   function fitPower(past) {
@@ -211,7 +211,7 @@ const Engine = (() => {
   }
 
   const floors = [0, 50, 55, 60, 65];
-  const internationalKeys = ['consensus', 'panel'];
+  const internationalKeys = ['consensus', 'panel', 'ml'];
   function international(o, source) {
     const valid = (a) =>
       Array.isArray(a) &&
@@ -310,6 +310,18 @@ const Engine = (() => {
         if (!fits.has(k)) fits.set(k, fitPower(groups.get(k) || []));
         const o = offer({ info: r.info || {} }, line, odds);
         international(o, r.international);
+        const learned = r.ml?.probability;
+        if (
+          o.consensus &&
+          r.ml?.schema === 'residual-1' &&
+          Array.isArray(learned) &&
+          learned.length === 3 &&
+          learned.every((v) => Number.isFinite(v) && v > 0 && v < 1) &&
+          Math.abs(sum(learned) - 1) < 1e-9
+        ) {
+          o.ml = learned.slice();
+          o.training = { schema: r.ml.schema, through: r.ml.through, n: r.ml.n };
+        }
         offers.push(compare(o, fits.get(k)));
       }
       return { version, offers };
@@ -467,7 +479,7 @@ const Engine = (() => {
       byDay = new Map();
     for (const r of rows) {
       const o = r.offers.find((o) => !!o.line === (mode === 'hand'));
-      if (!o?.odds || !o.model || !o[method]) continue;
+      if (!o?.odds || !o.model || !o[method] || (method === 'ml' && !o.consensus)) continue;
       if (!byDay.has(r.date)) byDay.set(r.date, []);
       byDay.get(r.date).push(r);
       if (r.done) items.push({ ...o, row: r });
@@ -496,6 +508,7 @@ const Engine = (() => {
       items,
       model: summarize('model'),
       base: summarize('base'),
+      ...(method === 'ml' ? { consensus: summarize('consensus') } : {}),
       ...(method === 'model' ? {} : { [method]: summarize(method) }),
     };
   }

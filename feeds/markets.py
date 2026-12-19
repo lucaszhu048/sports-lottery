@@ -88,6 +88,14 @@ def prices(row, prefix):
     return triple if all(1 < v <= 1000 for v in triple) else None
 
 
+def goals(row):
+    try:
+        pair = [float(row["Avg>2.5"]), float(row["Avg<2.5"])]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return pair if all(1 < v <= 1000 for v in pair) else None
+
+
 def attach(rows, raw, at):
     source = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
     headers = source.fieldnames or []
@@ -127,4 +135,9 @@ def attach(rows, raw, at):
         if not avg:
             continue
         books = {b: p for b in BOOKS if (p := prices(f, b))}
-        r["international"] = {"at": at.isoformat(), "avg": avg, "books": books}
+        r["international"] = {
+            "at": at.isoformat(),
+            "avg": avg,
+            "books": books,
+            "total": goals(f),
+        }

@@ -37,7 +37,11 @@ def record(db, rows, at):
         else:
             phase = "closed"
         if phase != "pre":
-            r = {k: v for k, v in r.items() if k not in ("prediction", "international")}
+            r = {
+                k: v
+                for k, v in r.items()
+                if k not in ("prediction", "international", "ml")
+            }
         db.execute(
             "INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?)",
             (

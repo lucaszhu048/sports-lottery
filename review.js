@@ -16,6 +16,7 @@ function review(rows, updated) {
     coverage: {
       open: active.length,
       consensus: active.filter((r) => r.offers.some((o) => o.consensus)).length,
+      ml: active.filter((r) => r.offers.some((o) => o.ml)).length,
       panel: active.filter((r) => r.offers.some((o) => o.panel)).length,
       matched: active.filter((r) => r.live.extra).length,
       original: active.filter((r) => r.offers.some((o) => o.odds && o.model)).length,
@@ -44,7 +45,12 @@ function review(rows, updated) {
     for (const method of methods) {
       const result = E.backtest(rows, mode, method);
       const entry = (summary[method] = { n: result.items.length });
-      for (const key of new Set(['model', 'base', method])) {
+      for (const key of new Set([
+        'model',
+        'base',
+        method,
+        ...(method === 'ml' ? ['consensus'] : []),
+      ])) {
         const { single, n, accuracy, roi, meanProbability } = result[key];
         entry[key] = {
           single,
